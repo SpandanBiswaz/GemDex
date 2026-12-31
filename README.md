@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/gemdex-logo.png" alt="GemDex Logo" width="120" />
+<img src="assets/gemdex-logo.png?v=2" alt="GemDex Logo" width="120" />
 
 # GemDex
 
