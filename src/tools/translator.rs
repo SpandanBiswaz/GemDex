@@ -128,6 +128,22 @@ pub fn language_label(code: &str) -> &'static str {
         .unwrap_or("Unknown")
 }
 
+pub fn is_rtl(lang_code: &str) -> bool {
+    matches!(lang_code, "he" | "ar" | "fa" | "ur" | "yi" | "ps" | "sd" | "ug")
+}
+
+/// Reverses visual character order per line for RTL scripts so LTR-only `egui` renders them naturally.
+/// Keeps the original logical string untouched for clipboard copy.
+pub fn format_visual_rtl(text: &str, lang_code: &str) -> String {
+    if !is_rtl(lang_code) {
+        return text.to_string();
+    }
+    text.lines()
+        .map(|line| line.chars().rev().collect::<String>())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// URL-encodes a UTF-8 string (percent-encoding everything except unreserved RFC 3986 chars).
 pub fn url_encode_query(input: &str) -> String {
     let mut out = String::with_capacity(input.len() * 2);
@@ -213,6 +229,10 @@ impl TranslatorState {
             rx: None,
             request_seq: 0,
         }
+    }
+
+    pub fn is_pending(&self) -> bool {
+        self.loading || self.dirty_since.is_some()
     }
 
     pub fn mark_dirty(&mut self) {
@@ -314,5 +334,13 @@ mod tests {
         assert!(LANGUAGES.len() >= 100);
         assert_eq!(LANGUAGES[0].0, "auto");
         assert_eq!(language_label("hi"), "Hindi");
+    }
+
+    #[test]
+    fn reverses_hebrew_for_ltr_display() {
+        assert!(is_rtl("he"));
+        assert!(!is_rtl("en"));
+        assert_eq!(format_visual_rtl("שלום", "he"), "םולש");
+        assert_eq!(format_visual_rtl("hello", "en"), "hello");
     }
 }

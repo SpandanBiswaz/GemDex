@@ -118,12 +118,47 @@ fn apply_native_window_chrome<W: raw_window_handle::HasWindowHandle>(target: &W)
                     SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER,
                 );
 
-                // DWMWA_WINDOW_CORNER_PREFERENCE = 33, DWMWCP_ROUND = 2
-                let corner_pref: u32 = 2;
+                // Start collapsed: DWMWCP_DONOTROUND + DWMWA_COLOR_NONE prevents ghost box.
+                let corner_pref: u32 = 1;
                 let _ = DwmSetWindowAttribute(
                     hwnd,
                     33,
                     (&corner_pref as *const u32).cast(),
+                    std::mem::size_of::<u32>() as u32,
+                );
+                let border_none: u32 = 0xFFFF_FFFE;
+                let _ = DwmSetWindowAttribute(
+                    hwnd,
+                    34,
+                    (&border_none as *const u32).cast(),
+                    std::mem::size_of::<u32>() as u32,
+                );
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+fn set_dwm_corner_and_border<W: raw_window_handle::HasWindowHandle>(target: &W, rounded: bool) {
+    use raw_window_handle::RawWindowHandle;
+    if let Ok(handle) = target.window_handle() {
+        if let RawWindowHandle::Win32(win32) = handle.as_raw() {
+            let hwnd = win32.hwnd.get() as *mut core::ffi::c_void;
+            unsafe {
+                // DWMWA_WINDOW_CORNER_PREFERENCE = 33; DWMWCP_DONOTROUND = 1, DWMWCP_ROUND = 2
+                let corner_pref: u32 = if rounded { 2 } else { 1 };
+                let _ = DwmSetWindowAttribute(
+                    hwnd,
+                    33,
+                    (&corner_pref as *const u32).cast(),
+                    std::mem::size_of::<u32>() as u32,
+                );
+                // DWMWA_BORDER_COLOR = 34; DWMWA_COLOR_NONE = 0xFFFFFFFE (removes ghost border)
+                let border_none: u32 = 0xFFFF_FFFE;
+                let _ = DwmSetWindowAttribute(
+                    hwnd,
+                    34,
+                    (&border_none as *const u32).cast(),
                     std::mem::size_of::<u32>() as u32,
                 );
             }
@@ -133,6 +168,7 @@ fn apply_native_window_chrome<W: raw_window_handle::HasWindowHandle>(target: &W)
 
 #[cfg(windows)]
 fn set_acrylic_enabled<W: raw_window_handle::HasWindowHandle>(target: &W, enable: bool) {
+    set_dwm_corner_and_border(target, enable);
     if enable {
         let tint = Some((16, 16, 18, 184));
         if let Err(err) = window_vibrancy::apply_acrylic(target, tint) {

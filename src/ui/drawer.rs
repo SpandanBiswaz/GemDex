@@ -193,6 +193,12 @@ fn draw_tab_icon(painter: &egui::Painter, rect: Rect, tab: ToolTab, color: Color
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PickerSide {
+    Source,
+    Target,
+}
+
 pub struct DrawerPanel {
     pub open: bool,
     pub progress: f32,
@@ -200,6 +206,9 @@ pub struct DrawerPanel {
     logo_tex: Option<egui::TextureHandle>,
     logo_loaded: bool,
     copied_toast: Option<(String, Instant)>,
+    translator_copied_at: Option<Instant>,
+    lang_picker_open: Option<PickerSide>,
+    lang_picker_just_opened: bool,
 
     translator: TranslatorState,
     calc_input: String,
@@ -229,6 +238,9 @@ impl DrawerPanel {
             logo_tex: None,
             logo_loaded: false,
             copied_toast: None,
+            translator_copied_at: None,
+            lang_picker_open: None,
+            lang_picker_just_opened: false,
             translator: TranslatorState::new(),
             calc_input: "(128 * 4) + 32".to_string(),
             calc_output: "544".to_string(),
@@ -295,10 +307,9 @@ impl DrawerPanel {
             if let Some(c) = extras::pick_color_at_cursor() {
                 self.picked_color = Some(c);
             }
-            let pressed =
-                ctx.input(|i| i.pointer.primary_clicked() || i.key_pressed(egui::Key::Enter));
+            let lock = ctx.input(|i| i.key_pressed(egui::Key::Space) || i.key_pressed(egui::Key::Enter));
             let esc = ctx.input(|i| i.key_pressed(egui::Key::Escape));
-            if pressed {
+            if lock {
                 self.sampling_color = false;
                 if let Some(c) = self.picked_color {
                     let hex = c.hex();
@@ -329,6 +340,13 @@ impl DrawerPanel {
                 self.copied_toast = None;
             } else {
                 ctx.request_repaint_after(Duration::from_millis(200));
+            }
+        }
+        if let Some(ts) = self.translator_copied_at {
+            if ts.elapsed() > Duration::from_millis(1500) {
+                self.translator_copied_at = None;
+            } else {
+                ctx.request_repaint_after(Duration::from_millis(150));
             }
         }
 
@@ -574,90 +592,177 @@ impl DrawerPanel {
             });
     }
 
-    fn language_combo(
-        ui: &mut egui::Ui,
-        id: &str,
-        selected: &mut String,
-        search: &mut String,
-        include_auto: bool,
-    ) -> bool {
-        let mut changed = false;
-        let current_label = translator::language_label(selected);
-        egui::ComboBox::from_id_salt(id)
-            .width(126.0_f32)
-            .height(240.0_f32)
-            .selected_text(
-                RichText::new(current_label)
-                    .size(12.0_f32)
-                    .color(TEXT_PRIMARY),
-            )
-            .show_ui(ui, |ui| {
-                // Ensure popup background is 100% opaque #18181B
-                ui.visuals_mut().window_fill = POPUP_OPAQUE;
-                ui.add(
-                    egui::TextEdit::singleline(search)
-                        .hint_text("Search language or ISO...")
-                        .desired_width(180.0_f32),
-                );
-                ui.add_space(4.0_f32);
-                Self::draw_divider(ui);
-                ui.add_space(4.0_f32);
-                let q = search.trim().to_lowercase();
-                egui::ScrollArea::vertical()
-                    .max_height(185.0_f32)
-                    .show(ui, |ui| {
-                        for (code, label) in translator::LANGUAGES {
-                            if !include_auto && *code == "auto" {
-                                continue;
+    fn render_translator(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        // If in-panel language picker is open, render opaque #18181B overlay directly inside drawer.
+        if let Some(side) = self.lang_picker_open {
+            let panel_title = match side {
+                PickerSide::Source => "Source Language",
+                PickerSide::Target => "Target Language",
+            };
+            let include_auto = matches!(side, PickerSide::Source);
+            let mut close_picker = false;
+
+            egui::Frame::none()
+                .fill(POPUP_OPAQUE)
+                .stroke(Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 28)))
+                .inner_margin(egui::Margin::same(10.0_f32))
+                .rounding(Rounding::same(6.0_f32))
+                .show(ui, |ui| {
+                    ui.set_min_size(Vec2::new(ui.available_width(), 295.0_f32));
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(panel_title)
+                                .size(12.5_f32)
+                                .strong()
+                                .color(TEXT_PRIMARY),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let close_btn = egui::Button::new(
+                                RichText::new("×").size(15.0_f32).color(TEXT_SECONDARY),
+                            )
+                            .fill(Color32::TRANSPARENT)
+                            .stroke(Stroke::NONE)
+                            .min_size(Vec2::new(22.0_f32, 22.0_f32))
+                            .rounding(Rounding::same(4.0_f32));
+                            if ui.add(close_btn).clicked() {
+                                close_picker = true;
                             }
-                            if !q.is_empty()
-                                && !label.to_lowercase().contains(&q)
-                                && !code.to_lowercase().contains(&q)
-                            {
-                                continue;
+                        });
+                    });
+
+                    ui.add_space(6.0_f32);
+                    let search = match side {
+                        PickerSide::Source => &mut self.translator.src_search,
+                        PickerSide::Target => &mut self.translator.dst_search,
+                    };
+                    let search_resp = ui.add(
+                        egui::TextEdit::singleline(search)
+                            .hint_text("Search language or ISO code…")
+                            .desired_width(f32::INFINITY)
+                            .margin(egui::Margin::symmetric(8.0_f32, 6.0_f32)),
+                    );
+                    if self.lang_picker_just_opened {
+                        search_resp.request_focus();
+                        self.lang_picker_just_opened = false;
+                    }
+
+                    ui.add_space(6.0_f32);
+                    Self::draw_divider(ui);
+                    ui.add_space(4.0_f32);
+
+                    let q = search.trim().to_lowercase();
+                    let current_code = match side {
+                        PickerSide::Source => self.translator.source_lang.clone(),
+                        PickerSide::Target => self.translator.target_lang.clone(),
+                    };
+
+                    let mut chosen: Option<&'static str> = None;
+                    egui::ScrollArea::vertical()
+                        .id_salt("inpanel_lang_scroll")
+                        .max_height(215.0_f32)
+                        .show(ui, |ui| {
+                            for (code, label) in translator::LANGUAGES {
+                                if !include_auto && *code == "auto" {
+                                    continue;
+                                }
+                                if !q.is_empty()
+                                    && !label.to_lowercase().contains(&q)
+                                    && !code.to_lowercase().contains(&q)
+                                {
+                                    continue;
+                                }
+                                let is_selected = *code == current_code;
+                                let row_text = format!("{label}  ({code})");
+                                let row_btn = egui::Button::new(
+                                    RichText::new(row_text)
+                                        .size(12.0_f32)
+                                        .color(if is_selected { ACCENT_HOVER } else { TEXT_PRIMARY }),
+                                )
+                                .fill(if is_selected {
+                                    Color32::from_rgba_unmultiplied(255, 31, 31, 32)
+                                } else {
+                                    Color32::TRANSPARENT
+                                })
+                                .stroke(Stroke::NONE)
+                                .rounding(Rounding::same(4.0_f32));
+                                if ui
+                                    .add_sized(Vec2::new(ui.available_width(), 26.0_f32), row_btn)
+                                    .clicked()
+                                {
+                                    chosen = Some(*code);
+                                }
                             }
-                            let text = format!("{label} ({code})");
-                            if ui.selectable_value(selected, (*code).to_string(), text).changed() {
-                                changed = true;
+                        });
+
+                    if let Some(code) = chosen {
+                        match side {
+                            PickerSide::Source => {
+                                self.translator.source_lang = code.to_string();
+                                self.translator.src_search.clear();
+                            }
+                            PickerSide::Target => {
+                                self.translator.target_lang = code.to_string();
+                                self.translator.dst_search.clear();
                             }
                         }
-                    });
-            });
-        changed
-    }
+                        self.translator.mark_dirty();
+                        close_picker = true;
+                    }
+                });
 
-    fn render_translator(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        // Row 1: Language Bar
-        ui.horizontal(|ui| {
-            if Self::language_combo(
-                ui,
-                "tr_src",
-                &mut self.translator.source_lang,
-                &mut self.translator.src_search,
-                true,
-            ) {
-                self.translator.mark_dirty();
+            if close_picker || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                self.lang_picker_open = None;
             }
+            return;
+        }
 
-            let swap_btn = egui::Button::new(
-                RichText::new("⇄").size(13.0_f32).color(TEXT_SECONDARY),
+        // Row 1: Language Bar (regular buttons + custom vector swap icon)
+        ui.horizontal(|ui| {
+            let btn_w = (ui.available_width() - 42.0_f32) * 0.5_f32;
+            let src_label = format!("{}  ▾", translator::language_label(&self.translator.source_lang));
+            let src_btn = egui::Button::new(
+                RichText::new(src_label).size(12.0_f32).color(TEXT_PRIMARY),
             )
             .fill(card_bg())
             .stroke(Stroke::NONE)
-            .min_size(Vec2::new(28.0_f32, 26.0_f32))
+            .min_size(Vec2::new(btn_w, 28.0_f32))
             .rounding(Rounding::same(4.0_f32));
-            if ui.add(swap_btn).on_hover_text("Swap languages").clicked() {
+            if ui.add(src_btn).clicked() {
+                self.lang_picker_open = Some(PickerSide::Source);
+                self.lang_picker_just_opened = true;
+            }
+
+            // Custom vector opposite-arrows swap icon (no Unicode tofu square)
+            let (swap_rect, swap_resp) =
+                ui.allocate_exact_size(Vec2::new(30.0_f32, 28.0_f32), egui::Sense::click());
+            let swap_bg = if swap_resp.hovered() { card_hover() } else { card_bg() };
+            ui.painter().rect_filled(swap_rect, Rounding::same(4.0_f32), swap_bg);
+            let sc = swap_rect.center();
+            let sw_col = if swap_resp.hovered() { ACCENT_HOVER } else { TEXT_SECONDARY };
+            let sw_s = Stroke::new(1.5_f32, sw_col);
+            let y1 = sc.y - 3.0_f32;
+            ui.painter().line_segment([Pos2::new(sc.x - 5.5_f32, y1), Pos2::new(sc.x + 5.5_f32, y1)], sw_s);
+            ui.painter().line_segment([Pos2::new(sc.x + 2.8_f32, y1 - 2.6_f32), Pos2::new(sc.x + 5.5_f32, y1)], sw_s);
+            ui.painter().line_segment([Pos2::new(sc.x + 2.8_f32, y1 + 2.6_f32), Pos2::new(sc.x + 5.5_f32, y1)], sw_s);
+            let y2 = sc.y + 3.0_f32;
+            ui.painter().line_segment([Pos2::new(sc.x - 5.5_f32, y2), Pos2::new(sc.x + 5.5_f32, y2)], sw_s);
+            ui.painter().line_segment([Pos2::new(sc.x - 2.8_f32, y2 - 2.6_f32), Pos2::new(sc.x - 5.5_f32, y2)], sw_s);
+            ui.painter().line_segment([Pos2::new(sc.x - 2.8_f32, y2 + 2.6_f32), Pos2::new(sc.x - 5.5_f32, y2)], sw_s);
+            if swap_resp.on_hover_text("Swap languages").clicked() {
                 self.translator.swap_languages();
             }
 
-            if Self::language_combo(
-                ui,
-                "tr_dst",
-                &mut self.translator.target_lang,
-                &mut self.translator.dst_search,
-                false,
-            ) {
-                self.translator.mark_dirty();
+            let dst_label = format!("{}  ▾", translator::language_label(&self.translator.target_lang));
+            let dst_btn = egui::Button::new(
+                RichText::new(dst_label).size(12.0_f32).color(TEXT_PRIMARY),
+            )
+            .fill(card_bg())
+            .stroke(Stroke::NONE)
+            .min_size(Vec2::new(btn_w, 28.0_f32))
+            .rounding(Rounding::same(4.0_f32));
+            if ui.add(dst_btn).clicked() {
+                self.lang_picker_open = Some(PickerSide::Target);
+                self.lang_picker_just_opened = true;
             }
         });
 
@@ -677,14 +782,13 @@ impl DrawerPanel {
 
         ui.add_space(10.0_f32);
 
-        // Row 3: 120px-tall output card with 2px #FF1F1F left bar & subtle Copy bottom-right
+        // Row 3: 120px-tall output card with spinner, RTL visual reversal, 2px left accent bar & live Copy
+        let pending = self.translator.is_pending();
         let has_output = !self.translator.output.is_empty() && self.translator.error.is_none();
         let display_text = if let Some(err) = &self.translator.error {
             err.clone()
         } else if has_output {
-            self.translator.output.clone()
-        } else if self.translator.loading {
-            "Translating…".to_string()
+            translator::format_visual_rtl(&self.translator.output, &self.translator.target_lang)
         } else {
             "Translation appears here".to_string()
         };
@@ -702,20 +806,55 @@ impl DrawerPanel {
             .show(ui, |ui| {
                 ui.set_min_size(Vec2::new(ui.available_width(), 102.0_f32));
                 ui.vertical(|ui| {
-                    ui.label(
-                        RichText::new(&display_text)
-                            .size(13.0_f32)
-                            .color(if has_output { TEXT_PRIMARY } else { TEXT_MUTED }),
-                    );
-                    ui.add_space(ui.available_height().max(8.0_f32) - 26.0_f32);
+                    if pending {
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            ui.label(
+                                RichText::new("Translating...")
+                                    .size(12.5_f32)
+                                    .color(TEXT_SECONDARY),
+                            );
+                        });
+                    } else {
+                        ui.label(
+                            RichText::new(&display_text)
+                                .size(13.0_f32)
+                                .color(if has_output { TEXT_PRIMARY } else { TEXT_MUTED }),
+                        );
+                    }
+                    ui.add_space((ui.available_height() - 26.0_f32).max(8.0_f32));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let out_copy = self.translator.output.clone();
-                        self.subtle_copy_btn(ui, ctx, &out_copy, "translation");
+                        let copied_recently = self
+                            .translator_copied_at
+                            .map(|t| t.elapsed() <= Duration::from_millis(1500))
+                            .unwrap_or(false);
+                        let lbl = if copied_recently { "Copied" } else { "Copy" };
+                        let copy_btn = egui::Button::new(
+                            RichText::new(lbl).size(11.0_f32).color(if has_output {
+                                if copied_recently {
+                                    ACCENT_HOVER
+                                } else {
+                                    TEXT_PRIMARY
+                                }
+                            } else {
+                                TEXT_MUTED
+                            }),
+                        )
+                        .fill(if has_output { card_hover() } else { card_bg() })
+                        .stroke(Stroke::NONE)
+                        .min_size(Vec2::new(52.0_f32, 26.0_f32))
+                        .rounding(Rounding::same(4.0_f32));
+
+                        if ui.add_enabled(has_output, copy_btn).clicked() {
+                            let raw_logical = self.translator.output.clone();
+                            self.copy_with_history(ctx, &raw_logical, "translation");
+                            self.translator_copied_at = Some(Instant::now());
+                        }
                     });
                 });
             });
 
-        if has_output {
+        if has_output && !pending {
             let r = out_frame.response.rect;
             let bar = Rect::from_min_max(
                 Pos2::new(r.left(), r.top() + 6.0_f32),
@@ -728,7 +867,7 @@ impl DrawerPanel {
 
         // Row 4: Footer status + Go button
         ui.horizontal(|ui| {
-            let status = if self.translator.loading {
+            let status = if pending {
                 "Translating…".to_string()
             } else {
                 format!("{} languages · auto", translator::LANGUAGES.len() - 1)
@@ -862,11 +1001,11 @@ impl DrawerPanel {
                 }
                 let local_day = Local::now().date_naive().num_days_from_ce();
                 let presets = time_converter::PRESETS;
-                egui::Grid::new("time_preset_grid")
+                egui::Grid::new("tz_grid")
                     .num_columns(2)
-                    .spacing(Vec2::new(8.0_f32, 8.0_f32))
+                    .spacing([8.0_f32, 8.0_f32])
                     .show(ui, |ui| {
-                        let card_w = (ui.available_width() - 8.0_f32) * 0.5_f32;
+                        let card_size = Vec2::new(150.0_f32, 62.0_f32);
                         for (idx, (label, iana)) in presets.iter().enumerate() {
                             let tz: Tz = iana.parse().unwrap_or(chrono_tz::UTC);
                             let converted = base_utc.with_timezone(&tz);
@@ -878,10 +1017,8 @@ impl DrawerPanel {
                                 _ => None,
                             };
 
-                            let (cell_rect, resp) = ui.allocate_exact_size(
-                                Vec2::new(card_w, 66.0_f32),
-                                egui::Sense::click(),
-                            );
+                            let (cell_rect, resp) =
+                                ui.allocate_exact_size(card_size, egui::Sense::click());
                             let bg = if resp.hovered() { card_hover() } else { card_bg() };
                             ui.painter().rect_filled(cell_rect, Rounding::same(6.0_f32), bg);
 
@@ -1280,12 +1417,24 @@ impl DrawerPanel {
                         }
                     });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let lbl = if self.sampling_color { "Lock" } else { "Pick" };
+                        let lbl = if self.sampling_color {
+                            "Cancel"
+                        } else {
+                            "Start Picking"
+                        };
                         if Self::primary_btn(ui, lbl).clicked() {
                             self.sampling_color = !self.sampling_color;
                         }
                     });
                 });
+                if self.sampling_color {
+                    ui.add_space(6.0_f32);
+                    ui.label(
+                        RichText::new("Move cursor anywhere · Space / Enter to lock & copy · Esc cancel")
+                            .size(10.5_f32)
+                            .color(ACCENT_HOVER),
+                    );
+                }
             });
 
         ui.add_space(16.0_f32);
