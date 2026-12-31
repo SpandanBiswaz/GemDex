@@ -267,6 +267,8 @@ pub struct DrawerPanel {
 
     translator: TranslatorState,
     calc_input: String,
+    calc_expr_line: String,
+    calc_just_evaluated: bool,
     calc_output: String,
     calc_error: Option<String>,
     calc_history: Vec<(String, String)>,
@@ -299,8 +301,10 @@ impl DrawerPanel {
             lang_picker_open: None,
             lang_picker_just_opened: false,
             translator: TranslatorState::new(),
-            calc_input: "(128 * 4) + 32".to_string(),
-            calc_output: "544".to_string(),
+            calc_input: "0".to_string(),
+            calc_expr_line: String::new(),
+            calc_just_evaluated: false,
+            calc_output: "0".to_string(),
             calc_error: None,
             calc_history: vec![
                 ("(128 * 4) + 32".to_string(), "544".to_string()),
@@ -679,37 +683,40 @@ impl DrawerPanel {
                 );
                 if content_rect.height() > 20.0_f32 {
                     ui.allocate_new_ui(egui::UiBuilder::new().max_rect(content_rect), |ui| {
-                        // In-panel opaque quit confirmation dialog
+                        // Tight, centered compact Quit GemDex? card (no stretched outer box)
                         if self.quit_confirm_open {
-                            ui.centered_and_justified(|ui| {
+                            let top_pad = ((ui.available_height() - 140.0_f32) * 0.5_f32).max(24.0_f32);
+                            ui.add_space(top_pad);
+                            ui.vertical_centered(|ui| {
                                 egui::Frame::none()
                                     .fill(POPUP_OPAQUE)
-                                    .stroke(Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 28)))
-                                    .inner_margin(egui::Margin::same(18.0_f32))
+                                    .stroke(Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 26)))
+                                    .inner_margin(egui::Margin::same(16.0_f32))
                                     .rounding(Rounding::same(6.0_f32))
                                     .show(ui, |ui| {
-                                        ui.set_max_width(240.0_f32);
+                                        ui.set_width(208.0_f32);
                                         ui.vertical_centered(|ui| {
                                             ui.label(
                                                 RichText::new("Quit GemDex?")
-                                                    .size(15.0_f32)
+                                                    .size(14.5_f32)
                                                     .strong()
                                                     .color(TEXT_PRIMARY),
                                             );
-                                            ui.add_space(6.0_f32);
+                                            ui.add_space(5.0_f32);
                                             ui.label(
-                                                RichText::new("This removes the edge handle and tray icon.")
-                                                    .size(11.5_f32)
+                                                RichText::new("Removes edge handle and tray icon.")
+                                                    .size(11.0_f32)
                                                     .color(TEXT_SECONDARY),
                                             );
                                             ui.add_space(14.0_f32);
                                             ui.horizontal(|ui| {
+                                                ui.spacing_mut().item_spacing.x = 8.0_f32;
                                                 let cancel_btn = egui::Button::new(
                                                     RichText::new("Cancel").size(12.0_f32).color(TEXT_PRIMARY),
                                                 )
-                                                .fill(card_bg())
-                                                .stroke(Stroke::NONE)
-                                                .min_size(Vec2::new(82.0_f32, 28.0_f32))
+                                                .fill(btn_surface())
+                                                .stroke(Stroke::new(1.0_f32, card_border()))
+                                                .min_size(Vec2::new(100.0_f32, 30.0_f32))
                                                 .rounding(Rounding::same(4.0_f32));
                                                 if ui.add(cancel_btn).clicked() {
                                                     self.quit_confirm_open = false;
@@ -719,7 +726,7 @@ impl DrawerPanel {
                                                 )
                                                 .fill(ACCENT)
                                                 .stroke(Stroke::NONE)
-                                                .min_size(Vec2::new(82.0_f32, 28.0_f32))
+                                                .min_size(Vec2::new(100.0_f32, 30.0_f32))
                                                 .rounding(Rounding::same(4.0_f32));
                                                 if ui.add(quit_btn).clicked() {
                                                     self.request_quit = true;
@@ -1069,17 +1076,22 @@ impl DrawerPanel {
     }
 
     fn eval_and_record_calc(&mut self) {
-        match calculator::eval(&self.calc_input) {
+        let expr = self.calc_input.trim().to_string();
+        if expr.is_empty() {
+            return;
+        }
+        match calculator::eval(&expr) {
             Ok(v) => {
-                self.calc_output = calculator::format_result(v);
+                let res = calculator::format_result(v);
+                self.calc_expr_line = format!("{expr} =");
+                self.calc_input = res.clone();
+                self.calc_output = res.clone();
                 self.calc_error = None;
-                let expr = self.calc_input.trim().to_string();
-                if !expr.is_empty() {
-                    let entry = (expr.clone(), self.calc_output.clone());
-                    self.calc_history.retain(|(e, _)| e != &expr);
-                    self.calc_history.insert(0, entry);
-                    self.calc_history.truncate(4);
-                }
+                self.calc_just_evaluated = true;
+                let entry = (expr.clone(), res);
+                self.calc_history.retain(|(e, _)| e != &expr);
+                self.calc_history.insert(0, entry);
+                self.calc_history.truncate(4);
             }
             Err(msg) => {
                 self.calc_error = Some(msg);
@@ -1087,41 +1099,74 @@ impl DrawerPanel {
         }
     }
 
+    fn push_calc_token(&mut self, token: &str) {
+        let is_op = matches!(token, "+" | "-" | "*" | "/");
+        if self.calc_just_evaluated {
+            if is_op {
+                self.calc_just_evaluated = false;
+            } else {
+                self.calc_input.clear();
+                self.calc_expr_line.clear();
+                self.calc_just_evaluated = false;
+            }
+        }
+        if self.calc_input == "0" && !is_op && token != "." {
+            self.calc_input.clear();
+        }
+        self.calc_input.push_str(token);
+        self.calc_error = None;
+    }
+
     fn render_calculator(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        // Compact expression display + readable live result card
+        // Windows-style single clean display card: muted expression line on top, big readout below.
         let display_frame = egui::Frame::none()
             .fill(card_bg())
             .stroke(Stroke::new(1.0_f32, card_border()))
-            .inner_margin(egui::Margin::symmetric(10.0_f32, 8.0_f32))
+            .inner_margin(egui::Margin::symmetric(12.0_f32, 10.0_f32))
             .rounding(Rounding::same(6.0_f32))
             .show(ui, |ui| {
+                // Muted top expression line (shown after pressing = or Enter)
+                ui.horizontal(|ui| {
+                    let copy_val = self.calc_input.clone();
+                    self.subtle_copy_btn(ui, ctx, &copy_val, "value");
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let top_txt = if let Some(err) = &self.calc_error {
+                            RichText::new(err).monospace().size(11.0_f32).color(ACCENT_HOVER)
+                        } else {
+                            RichText::new(&self.calc_expr_line)
+                                .monospace()
+                                .size(11.5_f32)
+                                .color(TEXT_MUTED)
+                        };
+                        ui.label(top_txt);
+                    });
+                });
+
+                ui.add_space(4.0_f32);
+
+                // Big main readout (shows typed expression or evaluated result after =)
                 let resp = ui.add(
                     egui::TextEdit::singleline(&mut self.calc_input)
                         .id_salt("calc_expr_input")
-                        .hint_text("Type or tap expression…")
+                        .horizontal_align(egui::Align::Max)
                         .desired_width(f32::INFINITY)
                         .frame(false)
-                        .font(egui::FontId::monospace(15.0_f32)),
+                        .font(egui::FontId::monospace(24.0_f32)),
                 );
                 if resp.changed() {
-                    match calculator::eval(&self.calc_input) {
-                        Ok(v) => {
-                            self.calc_output = calculator::format_result(v);
-                            self.calc_error = None;
-                        }
-                        Err(msg) => {
-                            self.calc_error = Some(msg);
-                        }
-                    }
+                    self.calc_error = None;
+                    self.calc_just_evaluated = false;
                 }
                 if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                     self.eval_and_record_calc();
                 }
 
-                // Raw keyboard input when TextEdit isn't focused
+                // Raw keyboard support when TextEdit isn't focused
                 if !resp.has_focus() {
-                    let mut expr_changed = false;
+                    let mut tokens = Vec::new();
                     let mut do_eval = false;
+                    let mut do_bs = false;
+                    let mut do_clear = false;
                     ctx.input(|i| {
                         for ev in &i.events {
                             if let egui::Event::Text(t) = ev {
@@ -1129,70 +1174,45 @@ impl DrawerPanel {
                                     if ch.is_ascii_digit()
                                         || matches!(ch, '+' | '-' | '*' | '/' | '.' | '(' | ')')
                                     {
-                                        self.calc_input.push(ch);
-                                        expr_changed = true;
+                                        tokens.push(ch.to_string());
                                     }
                                 }
                             }
                         }
                         if i.key_pressed(egui::Key::Backspace) {
-                            self.calc_input.pop();
-                            expr_changed = true;
+                            do_bs = true;
                         }
                         if i.key_pressed(egui::Key::Escape) {
-                            self.calc_input.clear();
-                            self.calc_output = "0".to_string();
-                            self.calc_error = None;
+                            do_clear = true;
                         }
                         if i.key_pressed(egui::Key::Enter) {
                             do_eval = true;
                         }
                     });
-                    if expr_changed {
-                        match calculator::eval(&self.calc_input) {
-                            Ok(v) => {
-                                self.calc_output = calculator::format_result(v);
-                                self.calc_error = None;
-                            }
-                            Err(msg) => {
-                                self.calc_error = Some(msg);
-                            }
+                    for t in tokens {
+                        self.push_calc_token(&t);
+                    }
+                    if do_bs {
+                        self.calc_input.pop();
+                        if self.calc_input.is_empty() {
+                            self.calc_input = "0".to_string();
                         }
+                        self.calc_error = None;
+                    }
+                    if do_clear {
+                        self.calc_input = "0".to_string();
+                        self.calc_expr_line.clear();
+                        self.calc_output = "0".to_string();
+                        self.calc_error = None;
+                        self.calc_just_evaluated = false;
                     }
                     if do_eval {
                         self.eval_and_record_calc();
                     }
                 }
-
-                ui.add_space(4.0_f32);
-                Self::draw_divider(ui);
-                ui.add_space(6.0_f32);
-
-                ui.horizontal(|ui| {
-                    if let Some(err) = &self.calc_error {
-                        ui.label(
-                            RichText::new(err)
-                                .monospace()
-                                .size(11.5_f32)
-                                .color(ACCENT_HOVER),
-                        );
-                    } else {
-                        ui.label(
-                            RichText::new(format!("= {}", self.calc_output))
-                                .monospace()
-                                .size(20.0_f32)
-                                .strong()
-                                .color(TEXT_PRIMARY),
-                        );
-                    }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let copy_val = self.calc_output.clone();
-                        self.subtle_copy_btn(ui, ctx, &copy_val, "result");
-                    });
-                });
             });
 
-        if self.calc_error.is_none() {
+        if self.calc_error.is_none() && self.calc_just_evaluated {
             let r = display_frame.response.rect;
             let bar = Rect::from_min_max(
                 Pos2::new(r.left() + 1.0_f32, r.top() + 6.0_f32),
@@ -1203,7 +1223,7 @@ impl DrawerPanel {
 
         ui.add_space(10.0_f32);
 
-        // Clean 4×5 interactive button keypad
+        // Clean 4×5 interactive keypad
         let rows: [[(&str, &str); 4]; 5] = [
             [("C", "C"), ("(", "("), (")", ")"), ("BS", "BS")],
             [("7", "7"), ("8", "8"), ("9", "9"), ("÷", "/")],
@@ -1214,7 +1234,7 @@ impl DrawerPanel {
 
         let gap = 6.0_f32;
         let btn_w = (ui.available_width() - gap * 3.0_f32) * 0.25_f32;
-        let btn_h = 36.0_f32;
+        let btn_h = 38.0_f32;
 
         for row in rows {
             ui.horizontal(|ui| {
@@ -1256,7 +1276,7 @@ impl DrawerPanel {
                             btn_rect.center(),
                             egui::Align2::CENTER_CENTER,
                             label,
-                            egui::FontId::monospace(14.0_f32),
+                            egui::FontId::monospace(14.5_f32),
                             fg,
                         );
                     }
@@ -1264,38 +1284,22 @@ impl DrawerPanel {
                     if resp.clicked() {
                         match token {
                             "C" => {
-                                self.calc_input.clear();
+                                self.calc_input = "0".to_string();
+                                self.calc_expr_line.clear();
                                 self.calc_output = "0".to_string();
                                 self.calc_error = None;
+                                self.calc_just_evaluated = false;
                             }
                             "BS" => {
                                 self.calc_input.pop();
-                                match calculator::eval(&self.calc_input) {
-                                    Ok(v) => {
-                                        self.calc_output = calculator::format_result(v);
-                                        self.calc_error = None;
-                                    }
-                                    Err(msg) => {
-                                        if self.calc_input.is_empty() {
-                                            self.calc_output = "0".to_string();
-                                            self.calc_error = None;
-                                        } else {
-                                            self.calc_error = Some(msg);
-                                        }
-                                    }
+                                if self.calc_input.is_empty() {
+                                    self.calc_input = "0".to_string();
                                 }
+                                self.calc_error = None;
+                                self.calc_just_evaluated = false;
                             }
                             "=" => self.eval_and_record_calc(),
-                            ch => {
-                                self.calc_input.push_str(ch);
-                                match calculator::eval(&self.calc_input) {
-                                    Ok(v) => {
-                                        self.calc_output = calculator::format_result(v);
-                                        self.calc_error = None;
-                                    }
-                                    Err(msg) => self.calc_error = Some(msg),
-                                }
-                            }
+                            ch => self.push_calc_token(ch),
                         }
                     }
                 }
@@ -1305,18 +1309,25 @@ impl DrawerPanel {
     }
 
     fn render_time_converter(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        ui.label(
+            RichText::new("Your local time (HH:MM):")
+                .size(11.0_f32)
+                .color(TEXT_MUTED),
+        );
+        ui.add_space(4.0_f32);
         ui.horizontal(|ui| {
+            let input_w = (ui.available_width() - 62.0_f32).max(120.0_f32);
             ui.add(
                 egui::TextEdit::singleline(&mut self.time_input)
-                    .hint_text("HH:MM (blank = now)")
-                    .desired_width(ui.available_width() - 56.0_f32)
+                    .hint_text("blank = now")
+                    .desired_width(input_w)
                     .margin(egui::Margin::symmetric(10.0_f32, 7.0_f32))
                     .font(egui::FontId::monospace(13.0_f32)),
             );
             let now_btn = egui::Button::new(RichText::new("Now").size(11.0_f32).color(TEXT_PRIMARY))
-                .fill(card_bg())
-                .stroke(Stroke::NONE)
-                .min_size(Vec2::new(48.0_f32, 30.0_f32))
+                .fill(btn_surface())
+                .stroke(Stroke::new(1.0_f32, card_border()))
+                .min_size(Vec2::new(50.0_f32, 30.0_f32))
                 .rounding(Rounding::same(4.0_f32));
             if ui.add(now_btn).clicked() {
                 self.time_input.clear();
@@ -1338,6 +1349,14 @@ impl DrawerPanel {
                     .show(ui, |ui| {
                         let card_size = Vec2::new(150.0_f32, 62.0_f32);
                         for (idx, (label, iana)) in presets.iter().enumerate() {
+                            let display_name = match *label {
+                                "IST" => "IST (India)",
+                                "EST" => "EST (New York)",
+                                "PST" => "PST (LA)",
+                                "GMT" => "GMT (London)",
+                                "JST" => "JST (Tokyo)",
+                                other => other,
+                            };
                             let tz: Tz = iana.parse().unwrap_or(chrono_tz::UTC);
                             let converted = base_utc.with_timezone(&tz);
                             let time_str = converted.format("%H:%M").to_string();
@@ -1352,12 +1371,17 @@ impl DrawerPanel {
                                 ui.allocate_exact_size(card_size, egui::Sense::click());
                             let bg = if resp.hovered() { card_hover() } else { card_bg() };
                             ui.painter().rect_filled(cell_rect, Rounding::same(6.0_f32), bg);
+                            ui.painter().rect_stroke(
+                                cell_rect,
+                                Rounding::same(6.0_f32),
+                                Stroke::new(1.0_f32, card_border()),
+                            );
 
-                            let zone_pos = Pos2::new(cell_rect.left() + 12.0_f32, cell_rect.top() + 11.0_f32);
+                            let zone_pos = Pos2::new(cell_rect.left() + 10.0_f32, cell_rect.top() + 10.0_f32);
                             ui.painter().text(
                                 zone_pos,
                                 egui::Align2::LEFT_TOP,
-                                *label,
+                                display_name,
                                 egui::FontId::proportional(11.0_f32),
                                 if *label == "IST" { ACCENT_HOVER } else { TEXT_SECONDARY },
                             );
@@ -1432,15 +1456,16 @@ impl DrawerPanel {
         ui.add_space(10.0_f32);
 
         ui.horizontal(|ui| {
+            let input_w = (ui.available_width() - 96.0_f32).max(110.0_f32);
             ui.add(
                 egui::TextEdit::singleline(&mut self.unit_input)
-                    .desired_width(ui.available_width() - 82.0_f32)
+                    .desired_width(input_w)
                     .margin(egui::Margin::symmetric(10.0_f32, 8.0_f32))
                     .font(egui::FontId::monospace(14.0_f32)),
             );
             let units = self.unit_category.units();
             egui::ComboBox::from_id_salt("unit_from_cb")
-                .width(72.0_f32)
+                .width(78.0_f32)
                 .selected_text(&self.unit_from)
                 .show_ui(ui, |ui| {
                     ui.visuals_mut().window_fill = POPUP_OPAQUE;

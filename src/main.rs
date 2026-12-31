@@ -396,10 +396,10 @@ impl eframe::App for GemDexApp {
 
         let animation_just_finished = self.drawer.tick(ctx);
 
-        // Toggle DWM Acrylic ONLY when drawer is visible; clear cleanly when collapsed.
+        // Toggle DWM Acrylic ONLY while open; clear immediately on collapse to avoid empty blur flash.
         #[cfg(windows)]
         {
-            let should_acrylic = self.drawer.open || self.drawer.progress > 0.0_f32;
+            let should_acrylic = self.drawer.open;
             if should_acrylic != self.acrylic_active || (animation_just_finished && should_acrylic) {
                 set_acrylic_enabled(frame, should_acrylic);
                 self.acrylic_active = should_acrylic;
