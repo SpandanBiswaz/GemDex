@@ -24,16 +24,22 @@ const TEXT_MUTED: Color32 = Color32::from_rgb(113, 113, 122); // #71717A
 const POPUP_OPAQUE: Color32 = Color32::from_rgb(24, 24, 27); // #18181B
 
 fn glass_base() -> Color32 {
-    Color32::from_rgba_unmultiplied(16, 16, 18, 180)
+    Color32::from_rgba_unmultiplied(12, 12, 14, 215) // Deep crisp matte glass
 }
 fn card_bg() -> Color32 {
-    Color32::from_rgba_unmultiplied(255, 255, 255, 11) // rgba(255,255,255,0.045)
+    Color32::from_rgba_unmultiplied(24, 24, 28, 220) // Deep charcoal card
 }
 fn card_hover() -> Color32 {
-    Color32::from_rgba_unmultiplied(255, 255, 255, 20) // rgba(255,255,255,0.08)
+    Color32::from_rgba_unmultiplied(36, 36, 42, 235)
+}
+fn btn_surface() -> Color32 {
+    Color32::from_rgba_unmultiplied(255, 255, 255, 26) // rgba(255,255,255,0.10) readable btn fill
+}
+fn card_border() -> Color32 {
+    Color32::from_rgba_unmultiplied(255, 255, 255, 18) // Crisp subtle 1px border
 }
 fn divider() -> Color32 {
-    Color32::from_rgba_unmultiplied(255, 255, 255, 18) // rgba(255,255,255,0.07)
+    Color32::from_rgba_unmultiplied(255, 255, 255, 18)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -120,6 +126,20 @@ fn draw_close_x(painter: &egui::Painter, center: Pos2, color: Color32, r: f32) {
         [Pos2::new(center.x + r, center.y - r), Pos2::new(center.x - r, center.y + r)],
         s,
     );
+}
+
+fn draw_backspace_icon(painter: &egui::Painter, center: Pos2, color: Color32) {
+    let s = Stroke::new(1.5_f32, color);
+    let pts = [
+        Pos2::new(center.x - 6.0_f32, center.y),
+        Pos2::new(center.x - 2.5_f32, center.y - 4.0_f32),
+        Pos2::new(center.x + 6.0_f32, center.y - 4.0_f32),
+        Pos2::new(center.x + 6.0_f32, center.y + 4.0_f32),
+        Pos2::new(center.x - 2.5_f32, center.y + 4.0_f32),
+        Pos2::new(center.x - 6.0_f32, center.y),
+    ];
+    painter.add(egui::Shape::line(pts.to_vec(), s));
+    draw_close_x(painter, Pos2::new(center.x + 1.8_f32, center.y), color, 2.0_f32);
 }
 
 /// Draws crisp 16×16 2D geometric vector icons (`1.5_f32` stroke).
@@ -303,6 +323,10 @@ impl DrawerPanel {
 
     pub fn toggle(&mut self) {
         self.open = !self.open;
+        if self.open && self.progress < 0.25_f32 {
+            // Jump past tiny strip on frame 1 so DWM never paints a blank frosted sliver.
+            self.progress = 0.25_f32;
+        }
     }
 
     pub fn close(&mut self) {
@@ -364,9 +388,12 @@ impl DrawerPanel {
         }
 
         let dt = ctx.input(|i| i.unstable_dt).min(0.05_f32);
-        let speed = dt / 0.180_f32;
+        let speed = dt / 0.120_f32; // Fast snappy ~120ms transition
         let was_animating = self.is_animating();
         if self.open {
+            if self.progress < 0.25_f32 {
+                self.progress = 0.25_f32;
+            }
             self.progress = (self.progress + speed).min(1.0_f32);
         } else {
             self.progress = (self.progress - speed).max(0.0_f32);
@@ -404,10 +431,10 @@ impl DrawerPanel {
     }
 
     fn subtle_copy_btn(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, text: &str, label: &str) {
-        let btn = egui::Button::new(RichText::new("Copy").size(11.0_f32).color(TEXT_SECONDARY))
-            .fill(card_bg())
-            .stroke(Stroke::NONE)
-            .min_size(Vec2::new(46.0_f32, 26.0_f32))
+        let btn = egui::Button::new(RichText::new("Copy").size(11.0_f32).color(TEXT_PRIMARY))
+            .fill(btn_surface())
+            .stroke(Stroke::new(1.0_f32, card_border()))
+            .min_size(Vec2::new(48.0_f32, 26.0_f32))
             .rounding(Rounding::same(4.0_f32));
         if ui.add(btn).clicked() {
             self.copy_with_history(ctx, text, label);
@@ -455,7 +482,8 @@ impl DrawerPanel {
     }
 
     pub fn show(&mut self, ctx: &egui::Context, config: &GemDexConfig, eased: f32) {
-        if self.progress <= 0.02_f32 {
+        // Render full drawer immediately on frame 1 when open so DWM never paints a blank rectangle.
+        if !self.open && self.progress <= 0.0_f32 {
             return;
         }
         let Some(rect) = Self::panel_rect(config.edge, ctx.screen_rect(), eased) else {
@@ -1040,65 +1068,119 @@ impl DrawerPanel {
         });
     }
 
+    fn eval_and_record_calc(&mut self) {
+        match calculator::eval(&self.calc_input) {
+            Ok(v) => {
+                self.calc_output = calculator::format_result(v);
+                self.calc_error = None;
+                let expr = self.calc_input.trim().to_string();
+                if !expr.is_empty() {
+                    let entry = (expr.clone(), self.calc_output.clone());
+                    self.calc_history.retain(|(e, _)| e != &expr);
+                    self.calc_history.insert(0, entry);
+                    self.calc_history.truncate(4);
+                }
+            }
+            Err(msg) => {
+                self.calc_error = Some(msg);
+            }
+        }
+    }
+
     fn render_calculator(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        let resp = ui.add(
-            egui::TextEdit::singleline(&mut self.calc_input)
-                .hint_text("e.g. (128 * 4) + sqrt(81)")
-                .min_size(Vec2::new(ui.available_width(), 44.0_f32))
-                .margin(egui::Margin::symmetric(12.0_f32, 10.0_f32))
-                .font(egui::FontId::monospace(16.0_f32)),
-        );
-        if resp.changed() {
-            match calculator::eval(&self.calc_input) {
-                Ok(v) => {
-                    self.calc_output = calculator::format_result(v);
-                    self.calc_error = None;
+        // Compact expression display + readable live result card
+        let display_frame = egui::Frame::none()
+            .fill(card_bg())
+            .stroke(Stroke::new(1.0_f32, card_border()))
+            .inner_margin(egui::Margin::symmetric(10.0_f32, 8.0_f32))
+            .rounding(Rounding::same(6.0_f32))
+            .show(ui, |ui| {
+                let resp = ui.add(
+                    egui::TextEdit::singleline(&mut self.calc_input)
+                        .id_salt("calc_expr_input")
+                        .hint_text("Type or tap expression…")
+                        .desired_width(f32::INFINITY)
+                        .frame(false)
+                        .font(egui::FontId::monospace(15.0_f32)),
+                );
+                if resp.changed() {
+                    match calculator::eval(&self.calc_input) {
+                        Ok(v) => {
+                            self.calc_output = calculator::format_result(v);
+                            self.calc_error = None;
+                        }
+                        Err(msg) => {
+                            self.calc_error = Some(msg);
+                        }
+                    }
                 }
-                Err(msg) => {
-                    self.calc_error = Some(msg);
+                if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    self.eval_and_record_calc();
                 }
-            }
-        }
-        if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-            if self.calc_error.is_none() && !self.calc_input.trim().is_empty() {
-                let entry = (self.calc_input.trim().to_string(), self.calc_output.clone());
-                self.calc_history.retain(|(e, _)| e != &entry.0);
-                self.calc_history.insert(0, entry);
-                self.calc_history.truncate(4);
-            }
-        }
 
-        ui.add_space(10.0_f32);
+                // Raw keyboard input when TextEdit isn't focused
+                if !resp.has_focus() {
+                    let mut expr_changed = false;
+                    let mut do_eval = false;
+                    ctx.input(|i| {
+                        for ev in &i.events {
+                            if let egui::Event::Text(t) = ev {
+                                for ch in t.chars() {
+                                    if ch.is_ascii_digit()
+                                        || matches!(ch, '+' | '-' | '*' | '/' | '.' | '(' | ')')
+                                    {
+                                        self.calc_input.push(ch);
+                                        expr_changed = true;
+                                    }
+                                }
+                            }
+                        }
+                        if i.key_pressed(egui::Key::Backspace) {
+                            self.calc_input.pop();
+                            expr_changed = true;
+                        }
+                        if i.key_pressed(egui::Key::Escape) {
+                            self.calc_input.clear();
+                            self.calc_output = "0".to_string();
+                            self.calc_error = None;
+                        }
+                        if i.key_pressed(egui::Key::Enter) {
+                            do_eval = true;
+                        }
+                    });
+                    if expr_changed {
+                        match calculator::eval(&self.calc_input) {
+                            Ok(v) => {
+                                self.calc_output = calculator::format_result(v);
+                                self.calc_error = None;
+                            }
+                            Err(msg) => {
+                                self.calc_error = Some(msg);
+                            }
+                        }
+                    }
+                    if do_eval {
+                        self.eval_and_record_calc();
+                    }
+                }
 
-        // Compact fixed 72px Live Result Hero Card
-        let has_err = self.calc_error.is_some();
-        let card_w = ui.available_width();
-        let (card_rect, _) =
-            ui.allocate_exact_size(Vec2::new(card_w, 72.0_f32), egui::Sense::hover());
-        ui.painter().rect_filled(card_rect, Rounding::same(6.0_f32), card_bg());
-        if !has_err {
-            let bar = Rect::from_min_max(
-                Pos2::new(card_rect.left(), card_rect.top() + 8.0_f32),
-                Pos2::new(card_rect.left() + 2.0_f32, card_rect.bottom() - 8.0_f32),
-            );
-            ui.painter().rect_filled(bar, Rounding::same(1.0_f32), ACCENT);
-        }
-        ui.allocate_new_ui(
-            egui::UiBuilder::new().max_rect(card_rect.shrink2(Vec2::new(14.0_f32, 10.0_f32))),
-            |ui| {
-                ui.horizontal_centered(|ui| {
+                ui.add_space(4.0_f32);
+                Self::draw_divider(ui);
+                ui.add_space(6.0_f32);
+
+                ui.horizontal(|ui| {
                     if let Some(err) = &self.calc_error {
                         ui.label(
                             RichText::new(err)
                                 .monospace()
-                                .size(12.0_f32)
+                                .size(11.5_f32)
                                 .color(ACCENT_HOVER),
                         );
                     } else {
                         ui.label(
                             RichText::new(format!("= {}", self.calc_output))
                                 .monospace()
-                                .size(24.0_f32)
+                                .size(20.0_f32)
                                 .strong()
                                 .color(TEXT_PRIMARY),
                         );
@@ -1108,28 +1190,117 @@ impl DrawerPanel {
                         self.subtle_copy_btn(ui, ctx, &copy_val, "result");
                     });
                 });
-            },
-        );
+            });
 
-        ui.add_space(14.0_f32);
-        ui.label(RichText::new("RECENT").size(10.5_f32).color(TEXT_MUTED));
-        ui.add_space(6.0_f32);
+        if self.calc_error.is_none() {
+            let r = display_frame.response.rect;
+            let bar = Rect::from_min_max(
+                Pos2::new(r.left() + 1.0_f32, r.top() + 6.0_f32),
+                Pos2::new(r.left() + 3.0_f32, r.bottom() - 6.0_f32),
+            );
+            ui.painter().rect_filled(bar, Rounding::same(1.0_f32), ACCENT);
+        }
 
-        for (expr, res) in self.calc_history.clone() {
-            let row_btn = egui::Button::new(
-                RichText::new(format!("{expr}   =   {res}"))
-                    .monospace()
-                    .size(11.0_f32)
-                    .color(TEXT_SECONDARY),
-            )
-            .fill(Color32::TRANSPARENT)
-            .stroke(Stroke::NONE)
-            .rounding(Rounding::same(4.0_f32));
-            if ui.add_sized(Vec2::new(ui.available_width(), 24.0_f32), row_btn).clicked() {
-                self.calc_input = expr;
-                self.calc_output = res;
-                self.calc_error = None;
-            }
+        ui.add_space(10.0_f32);
+
+        // Clean 4×5 interactive button keypad
+        let rows: [[(&str, &str); 4]; 5] = [
+            [("C", "C"), ("(", "("), (")", ")"), ("BS", "BS")],
+            [("7", "7"), ("8", "8"), ("9", "9"), ("÷", "/")],
+            [("4", "4"), ("5", "5"), ("6", "6"), ("×", "*")],
+            [("1", "1"), ("2", "2"), ("3", "3"), ("−", "-")],
+            [("0", "0"), (".", "."), ("=", "="), ("+", "+")],
+        ];
+
+        let gap = 6.0_f32;
+        let btn_w = (ui.available_width() - gap * 3.0_f32) * 0.25_f32;
+        let btn_h = 36.0_f32;
+
+        for row in rows {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                for (label, token) in row {
+                    let is_eq = token == "=";
+                    let is_clear = token == "C";
+                    let is_op = matches!(token, "/" | "*" | "-" | "+");
+                    let (btn_rect, resp) =
+                        ui.allocate_exact_size(Vec2::new(btn_w, btn_h), egui::Sense::click());
+                    let bg = if is_eq {
+                        if resp.hovered() { ACCENT_HOVER } else { ACCENT }
+                    } else if resp.hovered() {
+                        card_hover()
+                    } else if is_op || is_clear {
+                        btn_surface()
+                    } else {
+                        card_bg()
+                    };
+                    let fg = if is_eq {
+                        Color32::WHITE
+                    } else if is_clear {
+                        ACCENT_HOVER
+                    } else {
+                        TEXT_PRIMARY
+                    };
+                    ui.painter().rect_filled(btn_rect, Rounding::same(4.0_f32), bg);
+                    if !is_eq {
+                        ui.painter().rect_stroke(
+                            btn_rect,
+                            Rounding::same(4.0_f32),
+                            Stroke::new(1.0_f32, card_border()),
+                        );
+                    }
+                    if token == "BS" {
+                        draw_backspace_icon(ui.painter(), btn_rect.center(), fg);
+                    } else {
+                        ui.painter().text(
+                            btn_rect.center(),
+                            egui::Align2::CENTER_CENTER,
+                            label,
+                            egui::FontId::monospace(14.0_f32),
+                            fg,
+                        );
+                    }
+
+                    if resp.clicked() {
+                        match token {
+                            "C" => {
+                                self.calc_input.clear();
+                                self.calc_output = "0".to_string();
+                                self.calc_error = None;
+                            }
+                            "BS" => {
+                                self.calc_input.pop();
+                                match calculator::eval(&self.calc_input) {
+                                    Ok(v) => {
+                                        self.calc_output = calculator::format_result(v);
+                                        self.calc_error = None;
+                                    }
+                                    Err(msg) => {
+                                        if self.calc_input.is_empty() {
+                                            self.calc_output = "0".to_string();
+                                            self.calc_error = None;
+                                        } else {
+                                            self.calc_error = Some(msg);
+                                        }
+                                    }
+                                }
+                            }
+                            "=" => self.eval_and_record_calc(),
+                            ch => {
+                                self.calc_input.push_str(ch);
+                                match calculator::eval(&self.calc_input) {
+                                    Ok(v) => {
+                                        self.calc_output = calculator::format_result(v);
+                                        self.calc_error = None;
+                                    }
+                                    Err(msg) => self.calc_error = Some(msg),
+                                }
+                            }
+                        }
+                    }
+                }
+            });
+            ui.add_space(gap);
         }
     }
 

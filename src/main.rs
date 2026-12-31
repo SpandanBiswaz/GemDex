@@ -5,7 +5,7 @@ mod system;
 mod tools;
 mod ui;
 
-use config::GemDexConfig;
+use config::{DockEdge, GemDexConfig};
 use eframe::egui;
 use system::tray::TrayController;
 use ui::drawer::{DrawerPanel, DRAWER_HEIGHT, DRAWER_WIDTH};
@@ -121,6 +121,76 @@ fn apply_toolwindow_style<W: raw_window_handle::HasWindowHandle>(target: &W) {
     }
 }
 
+/// Positions the Win32 `HWND` directly in exact **physical pixels** so there is `0px` edge gap
+/// on every DPI scale (100%, 125%, 150%) after open, collapse, or drag-snap.
+#[cfg(windows)]
+fn snap_hwnd_physical<W: raw_window_handle::HasWindowHandle>(
+    target: &W,
+    config: &GemDexConfig,
+    logical_size: egui::Vec2,
+    ppp: f32,
+) -> Option<egui::Pos2> {
+    use raw_window_handle::RawWindowHandle;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetSystemMetrics, SetWindowPos, HWND_TOPMOST, SM_CXSCREEN, SM_CYSCREEN, SWP_NOACTIVATE,
+    };
+
+    let handle = target.window_handle().ok()?;
+    let RawWindowHandle::Win32(win32) = handle.as_raw() else {
+        return None;
+    };
+    let hwnd = win32.hwnd.get() as *mut core::ffi::c_void;
+    let scale = ppp.max(0.5_f32);
+
+    unsafe {
+        let screen_w = GetSystemMetrics(SM_CXSCREEN);
+        let screen_h = GetSystemMetrics(SM_CYSCREEN);
+        let phys_w = (logical_size.x * scale).round() as i32;
+        let phys_h = (logical_size.y * scale).round() as i32;
+
+        let (phys_x, phys_y) = match config.edge {
+            DockEdge::Right => {
+                let x = (screen_w - phys_w).max(0);
+                let y = ((screen_h as f32 * config.offset) - phys_h as f32 * 0.5_f32)
+                    .round()
+                    .clamp(0.0_f32, (screen_h - phys_h).max(0) as f32) as i32;
+                (x, y)
+            }
+            DockEdge::Left => {
+                let y = ((screen_h as f32 * config.offset) - phys_h as f32 * 0.5_f32)
+                    .round()
+                    .clamp(0.0_f32, (screen_h - phys_h).max(0) as f32) as i32;
+                (0, y)
+            }
+            DockEdge::Top => {
+                let x = ((screen_w as f32 * config.offset) - phys_w as f32 * 0.5_f32)
+                    .round()
+                    .clamp(0.0_f32, (screen_w - phys_w).max(0) as f32) as i32;
+                (x, 0)
+            }
+            DockEdge::Bottom => {
+                let x = ((screen_w as f32 * config.offset) - phys_w as f32 * 0.5_f32)
+                    .round()
+                    .clamp(0.0_f32, (screen_w - phys_w).max(0) as f32) as i32;
+                let y = (screen_h - phys_h).max(0);
+                (x, y)
+            }
+        };
+
+        SetWindowPos(
+            hwnd,
+            HWND_TOPMOST,
+            phys_x,
+            phys_y,
+            phys_w,
+            phys_h,
+            SWP_NOACTIVATE,
+        );
+
+        Some(egui::pos2(phys_x as f32 / scale, phys_y as f32 / scale))
+    }
+}
+
 #[cfg(windows)]
 fn set_dwm_corner_and_border<W: raw_window_handle::HasWindowHandle>(target: &W, rounded: bool) {
     use raw_window_handle::RawWindowHandle;
@@ -153,7 +223,7 @@ fn set_dwm_corner_and_border<W: raw_window_handle::HasWindowHandle>(target: &W, 
 fn set_acrylic_enabled<W: raw_window_handle::HasWindowHandle>(target: &W, enable: bool) {
     set_dwm_corner_and_border(target, enable);
     if enable {
-        let tint = Some((16, 16, 18, 175));
+        let tint = Some((12, 12, 14, 200));
         if let Err(err) = window_vibrancy::apply_acrylic(target, tint) {
             eprintln!("[GemDex] apply_acrylic failed: {err:?}; falling back to apply_blur");
             if let Err(blur_err) = window_vibrancy::apply_blur(target, tint) {
@@ -188,15 +258,16 @@ impl GemDexApp {
         #[cfg(windows)]
         {
             apply_toolwindow_style(cc);
-            // Start collapsed: NO apply_acrylic, DWMWCP_DONOTROUND + DWMWA_COLOR_NONE.
             set_acrylic_enabled(cc, false);
         }
 
+        // High-contrast deep matte charcoal visuals matching Quit modal clarity.
         let subtle_border = egui::Color32::from_rgba_unmultiplied(255, 255, 255, 18);
-        let popup_border = egui::Color32::from_rgba_unmultiplied(255, 255, 255, 28);
-        let elevated = egui::Color32::from_rgba_unmultiplied(255, 255, 255, 11);
-        let elevated_hover = egui::Color32::from_rgba_unmultiplied(255, 255, 255, 20);
-        let focus_ring = egui::Color32::from_rgba_unmultiplied(255, 31, 31, 166);
+        let popup_border = egui::Color32::from_rgba_unmultiplied(255, 255, 255, 32);
+        let deep_input = egui::Color32::from_rgba_unmultiplied(24, 24, 28, 220);
+        let ctrl_fill = egui::Color32::from_rgba_unmultiplied(255, 255, 255, 26);
+        let ctrl_hover = egui::Color32::from_rgba_unmultiplied(255, 255, 255, 42);
+        let focus_ring = egui::Color32::from_rgba_unmultiplied(255, 31, 31, 180);
 
         let mut visuals = egui::Visuals::dark();
         visuals.window_fill = egui::Color32::from_rgb(24, 24, 27);
@@ -204,22 +275,22 @@ impl GemDexApp {
         visuals.window_rounding = egui::Rounding::same(6.0_f32);
         visuals.menu_rounding = egui::Rounding::same(6.0_f32);
         visuals.panel_fill = egui::Color32::TRANSPARENT;
-        visuals.extreme_bg_color = elevated;
+        visuals.extreme_bg_color = deep_input;
         visuals.override_text_color = Some(egui::Color32::from_rgb(244, 244, 245));
 
         visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0_f32, subtle_border);
-        visuals.widgets.inactive.bg_fill = elevated;
-        visuals.widgets.inactive.bg_stroke = egui::Stroke::NONE;
-        visuals.widgets.inactive.rounding = egui::Rounding::same(6.0_f32);
-        visuals.widgets.hovered.bg_fill = elevated_hover;
+        visuals.widgets.inactive.bg_fill = ctrl_fill;
+        visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0_f32, subtle_border);
+        visuals.widgets.inactive.rounding = egui::Rounding::same(4.0_f32);
+        visuals.widgets.hovered.bg_fill = ctrl_hover;
         visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0_f32, popup_border);
-        visuals.widgets.hovered.rounding = egui::Rounding::same(6.0_f32);
-        visuals.widgets.active.bg_fill = elevated_hover;
+        visuals.widgets.hovered.rounding = egui::Rounding::same(4.0_f32);
+        visuals.widgets.active.bg_fill = ctrl_hover;
         visuals.widgets.active.bg_stroke = egui::Stroke::new(1.0_f32, focus_ring);
-        visuals.widgets.active.rounding = egui::Rounding::same(6.0_f32);
+        visuals.widgets.active.rounding = egui::Rounding::same(4.0_f32);
         visuals.widgets.open.bg_fill = egui::Color32::from_rgb(24, 24, 27);
         visuals.widgets.open.bg_stroke = egui::Stroke::new(1.0_f32, popup_border);
-        visuals.widgets.open.rounding = egui::Rounding::same(6.0_f32);
+        visuals.widgets.open.rounding = egui::Rounding::same(4.0_f32);
 
         visuals.selection.bg_fill = egui::Color32::from_rgba_unmultiplied(255, 31, 31, 75);
         visuals.selection.stroke = egui::Stroke::new(1.0_f32, focus_ring);
@@ -245,15 +316,32 @@ impl GemDexApp {
         }
     }
 
-    fn apply_dock_geometry(&mut self, ctx: &egui::Context) {
+    fn apply_dock_geometry(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         let screen = monitor_size_logical(ctx);
         let eased = self.drawer.eased_progress();
         let (target_pos, target_size) =
             compute_viewport_rect(&self.config, screen, eased, DRAWER_WIDTH, DRAWER_HEIGHT);
 
-        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(target_size));
-        ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(target_pos));
-        self.last_pos = target_pos;
+        #[cfg(windows)]
+        {
+            if let Some(logical_pos) =
+                snap_hwnd_physical(frame, &self.config, target_size, ctx.pixels_per_point())
+            {
+                self.last_pos = logical_pos;
+            } else {
+                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(target_size));
+                ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(target_pos));
+                self.last_pos = target_pos;
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = frame;
+            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(target_size));
+            ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(target_pos));
+            self.last_pos = target_pos;
+        }
+
         self.placed_once = true;
         self.needs_viewport_sync = false;
     }
@@ -265,7 +353,6 @@ impl eframe::App for GemDexApp {
     }
 
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
-        // Re-apply WS_EX_TOOLWINDOW once on first real frame after winit finishes showing HWND.
         #[cfg(windows)]
         if !self.chrome_applied {
             apply_toolwindow_style(frame);
@@ -312,16 +399,16 @@ impl eframe::App for GemDexApp {
         // Toggle DWM Acrylic ONLY when drawer is visible; clear cleanly when collapsed.
         #[cfg(windows)]
         {
-            let should_acrylic = self.drawer.progress > 0.02_f32;
+            let should_acrylic = self.drawer.open || self.drawer.progress > 0.0_f32;
             if should_acrylic != self.acrylic_active || (animation_just_finished && should_acrylic) {
                 set_acrylic_enabled(frame, should_acrylic);
                 self.acrylic_active = should_acrylic;
             }
         }
         #[cfg(not(windows))]
-        let _ = (frame, animation_just_finished);
+        let _ = animation_just_finished;
 
-        // Auto-hide drawer on focus loss (skip while dragging, sampling, picking language, or confirming quit).
+        // Auto-hide drawer on focus loss (skip while dragging, sampling, or modal open).
         let focused = ctx.input(|i| i.focused);
         if self.was_focused
             && !focused
@@ -335,11 +422,14 @@ impl eframe::App for GemDexApp {
         }
         self.was_focused = focused;
 
-        // Only update OS viewport geometry on initial placement, snap, or active animation.
+        // Exact physical-pixel positioning on initial placement, snap, collapse, or active animation.
         if !self.handle.is_dragging()
-            && (!self.placed_once || self.needs_viewport_sync || self.drawer.is_animating())
+            && (!self.placed_once
+                || self.needs_viewport_sync
+                || self.drawer.is_animating()
+                || animation_just_finished)
         {
-            self.apply_dock_geometry(ctx);
+            self.apply_dock_geometry(ctx, frame);
         }
 
         let eased = self.drawer.eased_progress();
