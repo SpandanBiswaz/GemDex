@@ -17,5 +17,8 @@ pub fn set_auto_launch(enabled: bool) -> Result<(), Box<dyn std::error::Error>> 
         launcher.disable()?;
     }
 
+    #[cfg(debug_assertions)]
+    eprintln!("[GemDex] Auto-launch enabled: {enabled:?}");
+
     Ok(())
 }

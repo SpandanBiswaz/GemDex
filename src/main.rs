@@ -14,13 +14,26 @@ use ui::handle::{
     HANDLE_LENGTH,
 };
 
+fn load_window_icon() -> Option<egui::IconData> {
+    let bytes = include_bytes!("../assets/gemdex-logo.png");
+    let img = image::load_from_memory(bytes).ok()?;
+    let resized = img
+        .resize_exact(64, 64, image::imageops::FilterType::Lanczos3)
+        .to_rgba8();
+    Some(egui::IconData {
+        width: resized.width(),
+        height: resized.height(),
+        rgba: resized.into_raw(),
+    })
+}
+
 fn main() -> eframe::Result<()> {
     let config = GemDexConfig::load();
-    if config.auto_launch {
-        let _ = system::startup::set_auto_launch(true);
+    if let Err(err) = system::startup::set_auto_launch(config.auto_launch) {
+        eprintln!("[GemDex] Failed to sync auto-launch: {err}");
     }
 
-    let viewport = egui::ViewportBuilder::default()
+    let mut viewport = egui::ViewportBuilder::default()
         .with_title("GemDex")
         .with_decorations(false)
         .with_transparent(true)
@@ -28,6 +41,10 @@ fn main() -> eframe::Result<()> {
         .with_taskbar(false)
         .with_resizable(false)
         .with_inner_size([HANDLE_COLLAPSED_W, HANDLE_LENGTH]);
+
+    if let Some(icon) = load_window_icon() {
+        viewport = viewport.with_icon(icon);
+    }
 
     let options = eframe::NativeOptions {
         viewport,
@@ -91,7 +108,86 @@ extern "system" {
     ) -> i32;
 }
 
-/// Explicitly strips `WS_EX_APPWINDOW`, sets `WS_EX_TOOLWINDOW`, and calls `SetWindowPos(SWP_FRAMECHANGED)`.
+#[cfg(windows)]
+#[repr(C)]
+struct Guid {
+    data1: u32,
+    data2: u16,
+    data3: u16,
+    data4: [u8; 8],
+}
+
+#[cfg(windows)]
+#[repr(C)]
+struct ITaskbarListVtbl {
+    query_interface: usize,
+    add_ref: usize,
+    release: unsafe extern "system" fn(this: *mut ITaskbarList) -> u32,
+    hr_init: unsafe extern "system" fn(this: *mut ITaskbarList) -> i32,
+    add_tab: usize,
+    delete_tab: unsafe extern "system" fn(this: *mut ITaskbarList, hwnd: *mut core::ffi::c_void) -> i32,
+    activate_tab: usize,
+    set_active_alt: usize,
+}
+
+#[cfg(windows)]
+#[repr(C)]
+struct ITaskbarList {
+    vtbl: *const ITaskbarListVtbl,
+}
+
+#[cfg(windows)]
+#[link(name = "ole32")]
+extern "system" {
+    fn CoInitializeEx(pv_reserved: *mut core::ffi::c_void, dw_co_init: u32) -> i32;
+    fn CoCreateInstance(
+        rclsid: *const Guid,
+        p_unk_outer: *mut core::ffi::c_void,
+        dw_cls_context: u32,
+        riid: *const Guid,
+        ppv: *mut *mut core::ffi::c_void,
+    ) -> i32;
+}
+
+/// Explicitly removes `hwnd` from the Windows 11 taskbar via `ITaskbarList::DeleteTab`.
+#[cfg(windows)]
+unsafe fn delete_taskbar_tab(hwnd: *mut core::ffi::c_void) {
+    const CLSID_TASKBAR_LIST: Guid = Guid {
+        data1: 0x56FD_F344,
+        data2: 0xFD6D,
+        data3: 0x11D0,
+        data4: [0x95, 0x8A, 0x00, 0x60, 0x97, 0xC9, 0xA0, 0x90],
+    };
+    const IID_ITASKBAR_LIST: Guid = Guid {
+        data1: 0x56FD_F342,
+        data2: 0xFD6D,
+        data3: 0x11D0,
+        data4: [0x95, 0x8A, 0x00, 0x60, 0x97, 0xC9, 0xA0, 0x90],
+    };
+    const COINIT_APARTMENTTHREADED: u32 = 0x2;
+    const CLSCTX_INPROC_SERVER: u32 = 0x1;
+
+    let _ = CoInitializeEx(std::ptr::null_mut(), COINIT_APARTMENTTHREADED);
+    let mut ptr: *mut core::ffi::c_void = std::ptr::null_mut();
+    let hr = CoCreateInstance(
+        &CLSID_TASKBAR_LIST,
+        std::ptr::null_mut(),
+        CLSCTX_INPROC_SERVER,
+        &IID_ITASKBAR_LIST,
+        &mut ptr,
+    );
+    if hr >= 0 && !ptr.is_null() {
+        let taskbar = ptr as *mut ITaskbarList;
+        let vtbl = (*taskbar).vtbl;
+        if ((*vtbl).hr_init)(taskbar) >= 0 {
+            let _ = ((*vtbl).delete_tab)(taskbar, hwnd);
+        }
+        let _ = ((*vtbl).release)(taskbar);
+    }
+}
+
+/// Explicitly strips `WS_EX_APPWINDOW`, sets `WS_EX_TOOLWINDOW`, triggers `SWP_FRAMECHANGED`,
+/// and calls `ITaskbarList::DeleteTab` so Windows 11 never shows a taskbar button.
 #[cfg(windows)]
 fn apply_toolwindow_style<W: raw_window_handle::HasWindowHandle>(target: &W) {
     use raw_window_handle::RawWindowHandle;
@@ -116,6 +212,7 @@ fn apply_toolwindow_style<W: raw_window_handle::HasWindowHandle>(target: &W) {
                     0,
                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED,
                 );
+                delete_taskbar_tab(hwnd);
             }
         }
     }
@@ -246,7 +343,7 @@ struct GemDexApp {
     needs_viewport_sync: bool,
     last_pos: egui::Pos2,
     #[cfg(windows)]
-    chrome_applied: bool,
+    chrome_frames_remaining: u8,
     #[cfg(windows)]
     acrylic_active: bool,
 }
@@ -310,7 +407,7 @@ impl GemDexApp {
             needs_viewport_sync: true,
             last_pos: egui::Pos2::ZERO,
             #[cfg(windows)]
-            chrome_applied: false,
+            chrome_frames_remaining: 3,
             #[cfg(windows)]
             acrylic_active: false,
         }
@@ -354,10 +451,13 @@ impl eframe::App for GemDexApp {
 
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         #[cfg(windows)]
-        if !self.chrome_applied {
+        if self.chrome_frames_remaining > 0 {
             apply_toolwindow_style(frame);
-            set_acrylic_enabled(frame, false);
-            self.chrome_applied = true;
+            if !self.drawer.open {
+                set_acrylic_enabled(frame, false);
+            }
+            self.chrome_frames_remaining -= 1;
+            ctx.request_repaint();
         }
 
         if let Some(tray) = &self._tray {

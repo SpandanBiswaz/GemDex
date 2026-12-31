@@ -24,7 +24,10 @@ const TEXT_MUTED: Color32 = Color32::from_rgb(113, 113, 122); // #71717A
 const POPUP_OPAQUE: Color32 = Color32::from_rgb(24, 24, 27); // #18181B
 
 fn glass_base() -> Color32 {
-    Color32::from_rgba_unmultiplied(12, 12, 14, 215) // Deep crisp matte glass
+    Color32::from_rgba_unmultiplied(16, 16, 18, 215)
+}
+fn loading_bg() -> Color32 {
+    Color32::from_rgb(22, 22, 26) // #16161A sleek loading frame
 }
 fn card_bg() -> Color32 {
     Color32::from_rgba_unmultiplied(24, 24, 28, 220) // Deep charcoal card
@@ -258,6 +261,8 @@ pub struct DrawerPanel {
     pub request_quit: bool,
     quit_confirm_open: bool,
     active_tab: ToolTab,
+    tab_anim: f32,
+    dock_indicator_idx: f32,
     logo_tex: Option<egui::TextureHandle>,
     logo_loaded: bool,
     copied_toast: Option<(String, Instant)>,
@@ -294,6 +299,8 @@ impl DrawerPanel {
             request_quit: false,
             quit_confirm_open: false,
             active_tab: ToolTab::Translate,
+            tab_anim: 1.0_f32,
+            dock_indicator_idx: 0.0_f32,
             logo_tex: None,
             logo_loaded: false,
             copied_toast: None,
@@ -327,10 +334,6 @@ impl DrawerPanel {
 
     pub fn toggle(&mut self) {
         self.open = !self.open;
-        if self.open && self.progress < 0.25_f32 {
-            // Jump past tiny strip on frame 1 so DWM never paints a blank frosted sliver.
-            self.progress = 0.25_f32;
-        }
     }
 
     pub fn close(&mut self) {
@@ -392,12 +395,9 @@ impl DrawerPanel {
         }
 
         let dt = ctx.input(|i| i.unstable_dt).min(0.05_f32);
-        let speed = dt / 0.120_f32; // Fast snappy ~120ms transition
+        let speed = dt / 0.180_f32; // Smooth 180 ms ease-out cubic open/close
         let was_animating = self.is_animating();
         if self.open {
-            if self.progress < 0.25_f32 {
-                self.progress = 0.25_f32;
-            }
             self.progress = (self.progress + speed).min(1.0_f32);
         } else {
             self.progress = (self.progress - speed).max(0.0_f32);
@@ -405,6 +405,24 @@ impl DrawerPanel {
         let still_animating = self.is_animating();
         if still_animating {
             ctx.request_repaint();
+        }
+
+        // Smooth 120 ms tab cross-fade
+        if self.tab_anim < 1.0_f32 {
+            self.tab_anim = (self.tab_anim + dt / 0.120_f32).min(1.0_f32);
+            ctx.request_repaint();
+        }
+
+        // Smoothly animate razor-red dock underline indicator
+        let target_idx = ToolTab::ALL
+            .iter()
+            .position(|&t| t == self.active_tab)
+            .unwrap_or(0) as f32;
+        if (self.dock_indicator_idx - target_idx).abs() > 0.005_f32 {
+            self.dock_indicator_idx += (target_idx - self.dock_indicator_idx) * (dt * 18.0_f32).min(1.0_f32);
+            ctx.request_repaint();
+        } else {
+            self.dock_indicator_idx = target_idx;
         }
 
         if let Some((_, ts)) = &self.copied_toast {
@@ -505,8 +523,30 @@ impl DrawerPanel {
             .show(ctx, |ui| {
                 ui.set_clip_rect(rect);
 
-                // Base translucent glass surface over DWM Acrylic
+                // Sleek #16161A loading frame during early open/resize so DWM never flashes a blank brown box.
+                if self.open && self.progress < 0.15_f32 {
+                    ui.painter().rect_filled(rect, Rounding::ZERO, loading_bg());
+                    ui.allocate_new_ui(egui::UiBuilder::new().max_rect(rect), |ui| {
+                        ui.centered_and_justified(|ui| {
+                            ui.vertical_centered(|ui| {
+                                if let Some(tex) = &self.logo_tex {
+                                    ui.add(
+                                        egui::Image::new(tex)
+                                            .fit_to_exact_size(Vec2::splat(24.0_f32)),
+                                    );
+                                    ui.add_space(6.0_f32);
+                                }
+                                ui.spinner();
+                            });
+                        });
+                    });
+                    ctx.request_repaint();
+                    return;
+                }
+
+                // Paint matte charcoal base immediately before widgets
                 ui.painter().rect_filled(rect, Rounding::ZERO, glass_base());
+                ui.set_opacity(eased.clamp(0.15_f32, 1.0_f32));
 
                 // Optional 2px razor-red timer bar along the very top edge
                 let timer_progress = self.timer.progress();
@@ -629,10 +669,12 @@ impl DrawerPanel {
                     divider(),
                 );
 
-                ui.allocate_new_ui(egui::UiBuilder::new().max_rect(dock_rect.shrink2(Vec2::new(10.0_f32, 0.0_f32))), |ui| {
+                let dock_inner = dock_rect.shrink2(Vec2::new(10.0_f32, 0.0_f32));
+                ui.allocate_new_ui(egui::UiBuilder::new().max_rect(dock_inner), |ui| {
                     ui.horizontal_centered(|ui| {
                         ui.spacing_mut().item_spacing.x = 0.0_f32;
                         let slot_w = (ui.available_width() / ToolTab::ALL.len() as f32).max(32.0_f32);
+                        let row_top = ui.cursor().top();
                         for &tab in ToolTab::ALL {
                             let active = self.active_tab == tab;
                             let (btn_rect, resp) = ui.allocate_exact_size(
@@ -660,29 +702,37 @@ impl DrawerPanel {
                             );
                             draw_tab_icon(ui.painter(), icon_rect, tab, icon_col);
 
-                            if active {
-                                // Crisp 16x2px razor-red underline indicator directly beneath icon
-                                let ul = Rect::from_center_size(
-                                    Pos2::new(btn_rect.center().x, btn_rect.bottom() - 2.0_f32),
-                                    Vec2::new(16.0_f32, 2.0_f32),
-                                );
-                                ui.painter().rect_filled(ul, Rounding::same(1.0_f32), ACCENT);
-                            }
-
-                            if resp.on_hover_text(tab.tooltip()).clicked() {
+                            if resp.on_hover_text(tab.tooltip()).clicked() && self.active_tab != tab {
                                 self.active_tab = tab;
+                                self.tab_anim = 0.0_f32;
+                                self.quit_confirm_open = false;
                             }
                         }
+
+                        // Smoothly sliding 16x2px razor-red underline indicator
+                        let ind_cx = dock_inner.left() + slot_w * (self.dock_indicator_idx + 0.5_f32);
+                        let ul = Rect::from_center_size(
+                            Pos2::new(ind_cx, row_top + 32.0_f32),
+                            Vec2::new(16.0_f32, 2.0_f32),
+                        );
+                        ui.painter().rect_filled(ul, Rounding::same(1.0_f32), ACCENT);
                     });
                 });
 
-                // 2. Flex Tool Content Area (14px side padding, 12px top/bottom)
+                // 2. Flex Tool Content Area (14px side padding + subtle slide/fade on open & tab switch)
+                let slide_sign = match config.edge {
+                    DockEdge::Left => -1.0_f32,
+                    _ => 1.0_f32,
+                };
+                let slide_px = (1.0_f32 - eased) * 14.0_f32 * slide_sign
+                    + (1.0_f32 - Self::ease_out_cubic(self.tab_anim)) * 6.0_f32;
                 let content_rect = Rect::from_min_max(
-                    Pos2::new(rect.left() + 14.0_f32, header_rect.bottom() + 12.0_f32),
-                    Pos2::new(rect.right() - 14.0_f32, dock_rect.top() - 10.0_f32),
+                    Pos2::new(rect.left() + 14.0_f32 + slide_px, header_rect.bottom() + 12.0_f32),
+                    Pos2::new(rect.right() - 14.0_f32 + slide_px, dock_rect.top() - 10.0_f32),
                 );
                 if content_rect.height() > 20.0_f32 {
                     ui.allocate_new_ui(egui::UiBuilder::new().max_rect(content_rect), |ui| {
+                        ui.set_opacity((eased * Self::ease_out_cubic(self.tab_anim)).clamp(0.1_f32, 1.0_f32));
                         // Tight, centered compact Quit GemDex? card (no stretched outer box)
                         if self.quit_confirm_open {
                             let top_pad = ((ui.available_height() - 140.0_f32) * 0.5_f32).max(24.0_f32);

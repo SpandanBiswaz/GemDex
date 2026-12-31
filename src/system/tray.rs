@@ -1,11 +1,21 @@
 use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem};
-use tray_icon::{TrayIcon, TrayIconBuilder};
+use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
 pub enum TrayAction {
     OpenDrawer,
     ResetPosition,
     ToggleStartup,
     Quit,
+}
+
+fn load_tray_icon() -> Option<Icon> {
+    let bytes = include_bytes!("../../assets/gemdex-logo.png");
+    let img = image::load_from_memory(bytes).ok()?;
+    let resized = img
+        .resize_exact(32, 32, image::imageops::FilterType::Lanczos3)
+        .to_rgba8();
+    let (w, h) = (resized.width(), resized.height());
+    Icon::from_rgba(resized.into_raw(), w, h).ok()
 }
 
 /// Manages the Windows system tray icon and context menu.
@@ -36,10 +46,13 @@ impl TrayController {
         menu.append(&startup)?;
         menu.append(&quit)?;
 
-        let icon = TrayIconBuilder::new()
+        let mut builder = TrayIconBuilder::new()
             .with_menu(Box::new(menu))
-            .with_tooltip("GemDex — Edge Utility Drawer")
-            .build()?;
+            .with_tooltip("GemDex — Edge Utility Drawer");
+        if let Some(icon) = load_tray_icon() {
+            builder = builder.with_icon(icon);
+        }
+        let icon = builder.build()?;
 
         Ok(Self {
             _icon: icon,

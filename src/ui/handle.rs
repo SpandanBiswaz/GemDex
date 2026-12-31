@@ -131,6 +131,7 @@ pub enum HandleEvent {
 /// Native flush edge handle pill (`20×64` collapsed, `14px` integrated strip when open).
 pub struct EdgeHandle {
     hovered: bool,
+    hover_t: f32,
     pointer_down: bool,
     did_drag: bool,
     drag_start_cursor: Option<egui::Pos2>,
@@ -142,6 +143,7 @@ impl EdgeHandle {
     pub fn new() -> Self {
         Self {
             hovered: false,
+            hover_t: 0.0_f32,
             pointer_down: false,
             did_drag: false,
             drag_start_cursor: None,
@@ -236,6 +238,22 @@ impl EdgeHandle {
 
         self.hovered = sense_resp.hovered();
 
+        // Smooth hover opacity lerp: 0.45 idle -> 1.0 hover/drag
+        let target_h = if self.hovered || self.did_drag || drawer_open {
+            1.0_f32
+        } else {
+            0.0_f32
+        };
+        let dt = ctx.input(|i| i.unstable_dt).min(0.05_f32);
+        let prev_h = self.hover_t;
+        self.hover_t += (target_h - self.hover_t) * (dt * 14.0_f32).min(1.0_f32);
+        if (self.hover_t - target_h).abs() < 0.01_f32 {
+            self.hover_t = target_h;
+        }
+        if (self.hover_t - prev_h).abs() > 0.001_f32 {
+            ctx.request_repaint();
+        }
+
         if sense_resp.is_pointer_button_down_on() && !self.pointer_down {
             self.pointer_down = true;
             self.did_drag = false;
@@ -321,7 +339,8 @@ impl EdgeHandle {
                 DockEdge::Bottom => painter.line_segment([rect.left_bottom(), rect.right_bottom()], div),
             };
         } else {
-            // Single clean rounded pill — zero ghost border/halo outside.
+            // Single clean rounded pill — opacity smoothly lerps 0.45 -> 1.0 on hover
+            let opacity = 0.45_f32 + 0.55_f32 * self.hover_t;
             let r = 8.0_f32;
             let rounding = match config.edge {
                 DockEdge::Right => egui::Rounding { nw: r, ne: 0.0_f32, sw: r, se: 0.0_f32 },
@@ -329,12 +348,17 @@ impl EdgeHandle {
                 DockEdge::Top => egui::Rounding { nw: 0.0_f32, ne: 0.0_f32, sw: r, se: r },
                 DockEdge::Bottom => egui::Rounding { nw: r, ne: r, sw: 0.0_f32, se: 0.0_f32 },
             };
-            let bg = egui::Color32::from_rgba_unmultiplied(20, 20, 24, 230);
-            let border = if self.hovered || self.did_drag {
-                egui::Color32::from_rgba_unmultiplied(255, 61, 61, 180)
-            } else {
-                egui::Color32::from_rgba_unmultiplied(255, 255, 255, 24)
-            };
+            let bg = egui::Color32::from_rgba_unmultiplied(
+                20,
+                20,
+                24,
+                (235.0_f32 * opacity).round() as u8,
+            );
+            let border_r = (255.0_f32) as u8;
+            let border_g = (255.0_f32 - 194.0_f32 * self.hover_t).round() as u8;
+            let border_b = (255.0_f32 - 194.0_f32 * self.hover_t).round() as u8;
+            let border_a = (30.0_f32 + 160.0_f32 * self.hover_t).round() as u8;
+            let border = egui::Color32::from_rgba_unmultiplied(border_r, border_g, border_b, border_a);
             painter.rect_filled(rect, rounding, bg);
             painter.rect_stroke(
                 rect.shrink(0.5_f32),
@@ -343,15 +367,46 @@ impl EdgeHandle {
             );
         }
 
-        // Dead-center crisp 5×9px vector chevron (1.5_f32 stroke, #A1A1AA idle / #FF3D3D hover)
-        let arrow_col = if self.hovered || self.did_drag {
-            egui::Color32::from_rgb(255, 61, 61)
-        } else {
-            egui::Color32::from_rgb(161, 161, 170)
-        };
+        // Dead-center crisp 5×9px vector chevron with subtle #FF3D3D hover glow
+        let glow_t = if is_open { 0.0_f32 } else { self.hover_t };
+        let arrow_col = egui::Color32::from_rgb(
+            (161.0_f32 + (255.0_f32 - 161.0_f32) * glow_t).round() as u8,
+            (161.0_f32 + (61.0_f32 - 161.0_f32) * glow_t).round() as u8,
+            (170.0_f32 + (61.0_f32 - 170.0_f32) * glow_t).round() as u8,
+        );
         let c = rect.center();
-        let hw = 2.5_f32; // half width -> 5px total
-        let hh = 4.5_f32; // half height -> 9px total
+        let hw = 2.5_f32;
+        let hh = 4.5_f32;
+        if glow_t > 0.1_f32 && !is_open {
+            let glow_stroke = egui::Stroke::new(
+                4.0_f32,
+                egui::Color32::from_rgba_unmultiplied(255, 61, 61, (48.0_f32 * glow_t).round() as u8),
+            );
+            let pts_glow = match config.edge {
+                DockEdge::Right => [
+                    egui::pos2(c.x + hw, c.y - hh),
+                    egui::pos2(c.x - hw, c.y),
+                    egui::pos2(c.x + hw, c.y + hh),
+                ],
+                DockEdge::Left => [
+                    egui::pos2(c.x - hw, c.y - hh),
+                    egui::pos2(c.x + hw, c.y),
+                    egui::pos2(c.x - hw, c.y + hh),
+                ],
+                DockEdge::Top => [
+                    egui::pos2(c.x - hh, c.y - hw),
+                    egui::pos2(c.x, c.y + hw),
+                    egui::pos2(c.x + hh, c.y - hw),
+                ],
+                DockEdge::Bottom => [
+                    egui::pos2(c.x - hh, c.y + hw),
+                    egui::pos2(c.x, c.y - hw),
+                    egui::pos2(c.x + hh, c.y + hw),
+                ],
+            };
+            painter.line_segment([pts_glow[0], pts_glow[1]], glow_stroke);
+            painter.line_segment([pts_glow[1], pts_glow[2]], glow_stroke);
+        }
         let arrow_stroke = egui::Stroke::new(1.5_f32, arrow_col);
         let pts = match (config.edge, drawer_open) {
             (DockEdge::Right, false) | (DockEdge::Left, true) => [
