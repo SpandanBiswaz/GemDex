@@ -41,7 +41,7 @@
 # Run in debug mode (Windows)
 cargo run
 
-# Build optimized release binary (held until v0.1.0 release prep)
+# Build optimized release binary
 cargo build --release
 ```
 
@@ -61,7 +61,7 @@ npx wrangler pages deploy site --project-name=gemdex
 - [x] Base Rust scaffold, charcoal/razor-red theme, 4-pointed star logo, MIT license
 - [x] Redesigned single-page landing site ([https://gemdex.pages.dev](https://gemdex.pages.dev))
 - [x] Wire up compact 8-tool suite (Translator, Calc, Time, Units, Scratchpad, Clipboard Pins, Text Utils, Color Picker & Timer) & edge handle
-- [ ] Cropped `.ico` app/tray icon & first `v0.1.0` GitHub Release (`gemdex.exe`)
+- [x] Cropped `.ico` app/tray icon & first `v0.1.0` GitHub Release (`gemdex.exe`)
 
 ---
 

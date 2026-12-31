@@ -29,9 +29,12 @@ fn load_window_icon() -> Option<egui::IconData> {
 
 fn main() -> eframe::Result<()> {
     let config = GemDexConfig::load();
+    #[cfg(debug_assertions)]
     if let Err(err) = system::startup::set_auto_launch(config.auto_launch) {
         eprintln!("[GemDex] Failed to sync auto-launch: {err}");
     }
+    #[cfg(not(debug_assertions))]
+    let _ = system::startup::set_auto_launch(config.auto_launch);
 
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("GemDex")
@@ -321,10 +324,12 @@ fn set_acrylic_enabled<W: raw_window_handle::HasWindowHandle>(target: &W, enable
     set_dwm_corner_and_border(target, enable);
     if enable {
         let tint = Some((12, 12, 14, 200));
-        if let Err(err) = window_vibrancy::apply_acrylic(target, tint) {
-            eprintln!("[GemDex] apply_acrylic failed: {err:?}; falling back to apply_blur");
-            if let Err(blur_err) = window_vibrancy::apply_blur(target, tint) {
-                eprintln!("[GemDex] apply_blur fallback failed: {blur_err:?}");
+        if let Err(_err) = window_vibrancy::apply_acrylic(target, tint) {
+            #[cfg(debug_assertions)]
+            eprintln!("[GemDex] apply_acrylic failed: {_err:?}; falling back to apply_blur");
+            if let Err(_blur_err) = window_vibrancy::apply_blur(target, tint) {
+                #[cfg(debug_assertions)]
+                eprintln!("[GemDex] apply_blur fallback failed: {_blur_err:?}");
             }
         }
     } else {
