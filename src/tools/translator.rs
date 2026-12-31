@@ -2,17 +2,131 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
 
+/// 110+ languages supported by free translation endpoints (Google `gtx` / MyMemory).
+/// First entry (`auto`) is shown for source language detection only.
 pub const LANGUAGES: &[(&str, &str)] = &[
-    ("auto", "Auto"),
-    ("en", "EN"),
-    ("hi", "HI"),
-    ("es", "ES"),
-    ("fr", "FR"),
-    ("de", "DE"),
-    ("ja", "JA"),
+    ("auto", "Auto-detect"),
+    ("en", "English"),
+    ("es", "Spanish"),
+    ("hi", "Hindi"),
+    ("bn", "Bengali"),
+    ("mr", "Marathi"),
+    ("ta", "Tamil"),
+    ("te", "Telugu"),
+    ("gu", "Gujarati"),
+    ("kn", "Kannada"),
+    ("ml", "Malayalam"),
+    ("pa", "Punjabi"),
+    ("ur", "Urdu"),
+    ("or", "Odia"),
+    ("as", "Assamese"),
+    ("ne", "Nepali"),
+    ("si", "Sinhala"),
+    ("fr", "French"),
+    ("de", "German"),
+    ("ja", "Japanese"),
+    ("ko", "Korean"),
+    ("zh-CN", "Chinese (Simplified)"),
+    ("zh-TW", "Chinese (Traditional)"),
+    ("ar", "Arabic"),
+    ("he", "Hebrew"),
+    ("ru", "Russian"),
+    ("pt", "Portuguese"),
+    ("it", "Italian"),
+    ("nl", "Dutch"),
+    ("tr", "Turkish"),
+    ("pl", "Polish"),
+    ("vi", "Vietnamese"),
+    ("th", "Thai"),
+    ("id", "Indonesian"),
+    ("ms", "Malay"),
+    ("tl", "Filipino / Tagalog"),
+    ("uk", "Ukrainian"),
+    ("el", "Greek"),
+    ("sv", "Swedish"),
+    ("no", "Norwegian"),
+    ("da", "Danish"),
+    ("fi", "Finnish"),
+    ("cs", "Czech"),
+    ("sk", "Slovak"),
+    ("hu", "Hungarian"),
+    ("ro", "Romanian"),
+    ("bg", "Bulgarian"),
+    ("hr", "Croatian"),
+    ("sr", "Serbian"),
+    ("sl", "Slovenian"),
+    ("et", "Estonian"),
+    ("lv", "Latvian"),
+    ("lt", "Lithuanian"),
+    ("is", "Icelandic"),
+    ("ga", "Irish"),
+    ("cy", "Welsh"),
+    ("gd", "Scottish Gaelic"),
+    ("eu", "Basque"),
+    ("ca", "Catalan"),
+    ("gl", "Galician"),
+    ("sq", "Albanian"),
+    ("mk", "Macedonian"),
+    ("bs", "Bosnian"),
+    ("mt", "Maltese"),
+    ("lb", "Luxembourgish"),
+    ("be", "Belarusian"),
+    ("fa", "Persian (Farsi)"),
+    ("ps", "Pashto"),
+    ("ku", "Kurdish"),
+    ("sd", "Sindhi"),
+    ("uz", "Uzbek"),
+    ("kk", "Kazakh"),
+    ("ky", "Kyrgyz"),
+    ("tg", "Tajik"),
+    ("tk", "Turkmen"),
+    ("az", "Azerbaijani"),
+    ("hy", "Armenian"),
+    ("ka", "Georgian"),
+    ("mn", "Mongolian"),
+    ("my", "Burmese (Myanmar)"),
+    ("km", "Khmer"),
+    ("lo", "Lao"),
+    ("jv", "Javanese"),
+    ("su", "Sundanese"),
+    ("ceb", "Cebuano"),
+    ("sw", "Swahili"),
+    ("am", "Amharic"),
+    ("ha", "Hausa"),
+    ("yo", "Yoruba"),
+    ("ig", "Igbo"),
+    ("zu", "Zulu"),
+    ("xh", "Xhosa"),
+    ("af", "Afrikaans"),
+    ("so", "Somali"),
+    ("rw", "Kinyarwanda"),
+    ("mg", "Malagasy"),
+    ("sn", "Shona"),
+    ("ny", "Chichewa"),
+    ("st", "Sesotho"),
+    ("eo", "Esperanto"),
+    ("la", "Latin"),
+    ("ht", "Haitian Creole"),
+    ("mi", "Maori"),
+    ("sm", "Samoan"),
+    ("haw", "Hawaiian"),
+    ("fy", "Frisian"),
+    ("yi", "Yiddish"),
+    ("co", "Corsican"),
+    ("hmn", "Hmong"),
+    ("tt", "Tatar"),
+    ("ug", "Uyghur"),
 ];
 
 pub const DEBOUNCE_DURATION: Duration = Duration::from_millis(400);
+
+pub fn language_label(code: &str) -> &'static str {
+    LANGUAGES
+        .iter()
+        .find(|(c, _)| *c == code)
+        .map(|(_, label)| *label)
+        .unwrap_or("Unknown")
+}
 
 /// URL-encodes a UTF-8 string (percent-encoding everything except unreserved RFC 3986 chars).
 pub fn url_encode_query(input: &str) -> String {
@@ -75,6 +189,8 @@ pub struct TranslatorState {
     pub output: String,
     pub source_lang: String,
     pub target_lang: String,
+    pub src_search: String,
+    pub dst_search: String,
     pub loading: bool,
     pub error: Option<String>,
     dirty_since: Option<Instant>,
@@ -89,6 +205,8 @@ impl TranslatorState {
             output: String::new(),
             source_lang: "auto".to_string(),
             target_lang: "es".to_string(),
+            src_search: String::new(),
+            dst_search: String::new(),
             loading: false,
             error: None,
             dirty_since: None,
@@ -125,7 +243,6 @@ impl TranslatorState {
     pub fn poll(&mut self) -> bool {
         let mut needs_repaint = false;
 
-        // Check in-flight background response.
         if let Some(rx) = &self.rx {
             if let Ok((seq, res)) = rx.try_recv() {
                 if seq == self.request_seq {
@@ -146,7 +263,6 @@ impl TranslatorState {
             }
         }
 
-        // Fire background request after debounce window.
         if let Some(since) = self.dirty_since {
             if since.elapsed() >= DEBOUNCE_DURATION {
                 self.dirty_since = None;
@@ -186,5 +302,17 @@ impl TranslatorState {
             let result = translate(&text, &src, &dst);
             let _ = tx.send((seq, result));
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn has_over_100_languages() {
+        assert!(LANGUAGES.len() >= 100);
+        assert_eq!(LANGUAGES[0].0, "auto");
+        assert_eq!(language_label("hi"), "Hindi");
     }
 }
