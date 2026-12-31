@@ -3,6 +3,7 @@ use eframe::egui;
 
 pub const HANDLE_THICKNESS: f32 = 22.0_f32;
 pub const HANDLE_LENGTH: f32 = 64.0_f32;
+const DRAG_THRESHOLD_PX: f32 = 5.0_f32;
 
 /// Queries the screen cursor position in logical points (`pixels_per_point`).
 #[cfg(windows)]
@@ -114,33 +115,42 @@ pub fn compute_viewport_rect(
     }
 }
 
-/// Native flush edge handle pill with screen-space drag-to-snap.
+pub enum HandleEvent {
+    None,
+    ToggleDrawer,
+    Snapped,
+}
+
+/// Native flush edge handle pill with clean click-vs-drag separation (`> 5px` threshold).
 pub struct EdgeHandle {
     hovered: bool,
-    pub dragging: bool,
-    drag_grab_offset: Option<egui::Vec2>,
-    drag_start_cursor: Option<egui::Pos2>,
+    pointer_down: bool,
+    did_drag: bool,
+    drag_start_pos: Option<egui::Pos2>,
+    grab_offset: Option<egui::Vec2>,
     last_drag_pos: Option<egui::Pos2>,
-    moved_far: bool,
 }
 
 impl EdgeHandle {
     pub fn new() -> Self {
         Self {
             hovered: false,
-            dragging: false,
-            drag_grab_offset: None,
-            drag_start_cursor: None,
+            pointer_down: false,
+            did_drag: false,
+            drag_start_pos: None,
+            grab_offset: None,
             last_drag_pos: None,
-            moved_far: false,
         }
     }
 
-    /// Computes the handle's local rect inside the current viewport.
+    pub fn is_dragging(&self) -> bool {
+        self.did_drag
+    }
+
+    /// Computes the handle's local rect inside the current viewport so it never overlaps the drawer.
     pub fn local_rect(edge: DockEdge, viewport: egui::Rect) -> egui::Rect {
         match edge {
             DockEdge::Right => {
-                // Handle sits on the inner (left) side of the drawer, vertically centered.
                 let cy = viewport.center().y;
                 egui::Rect::from_min_size(
                     egui::pos2(0.0_f32, (cy - HANDLE_LENGTH * 0.5_f32).max(0.0_f32)),
@@ -177,102 +187,126 @@ impl EdgeHandle {
         }
     }
 
-    /// Renders the handle pill, handles OS-level drag-to-snap via `ViewportCommand::OuterPosition`,
-    /// and returns `true` if clicked (without dragging far) to toggle the drawer.
+    /// Renders the seamless rounded handle pill and cleanly separates click vs. drag (`> 5px`).
     pub fn show(
         &mut self,
         ctx: &egui::Context,
         config: &mut GemDexConfig,
         drawer_open: bool,
         current_outer_pos: egui::Pos2,
-    ) -> bool {
-        let mut clicked = false;
+    ) -> HandleEvent {
+        let mut event = HandleEvent::None;
         let viewport = ctx.screen_rect();
         let rect = Self::local_rect(config.edge, viewport);
         let screen = monitor_size_logical(ctx);
         let ppp = ctx.pixels_per_point();
 
-        let id = egui::Id::new("gemdex_edge_handle");
-        let layer_id = egui::LayerId::new(egui::Order::Foreground, id);
-        let ui_rect = rect;
-
-        let response = ctx.layer_painter(layer_id);
-        let sense_resp = egui::Area::new(id)
+        let id = egui::Id::new("gemdex_edge_handle_area");
+        let resp = egui::Area::new(id)
             .order(egui::Order::Foreground)
-            .fixed_pos(ui_rect.min)
+            .fixed_pos(rect.min)
             .show(ctx, |ui| {
-                let (alloc_rect, r) =
-                    ui.allocate_exact_size(ui_rect.size(), egui::Sense::click_and_drag());
-                ui.interact(alloc_rect, id.with("pill"), egui::Sense::click_and_drag())
-                    .union(r)
+                egui::Frame::none().show(ui, |ui| {
+                    let (pill_rect, r) =
+                        ui.allocate_exact_size(rect.size(), egui::Sense::click_and_drag());
+                    (pill_rect, r)
+                })
+                .inner
             })
             .inner;
 
+        let (_pill_rect, sense_resp) = resp;
         self.hovered = sense_resp.hovered();
 
-        if sense_resp.drag_started() {
-            self.dragging = true;
-            self.moved_far = false;
+        // Track press start cleanly in screen space (falling back to egui pointer pos).
+        if sense_resp.is_pointer_button_down_on() && !self.pointer_down {
+            self.pointer_down = true;
+            self.did_drag = false;
             if let Some(cur) = cursor_screen_pos(ppp) {
-                self.drag_start_cursor = Some(cur);
-                self.drag_grab_offset = Some(cur - current_outer_pos);
+                self.drag_start_pos = Some(cur);
+                self.grab_offset = Some(cur - current_outer_pos);
+                self.last_drag_pos = Some(current_outer_pos);
+            } else {
+                self.drag_start_pos = ctx.input(|i| i.pointer.interact_pos());
+                self.grab_offset = None;
                 self.last_drag_pos = Some(current_outer_pos);
             }
         }
 
-        if self.dragging && sense_resp.dragged() {
-            if let (Some(cur), Some(grab), Some(start)) = (
-                cursor_screen_pos(ppp),
-                self.drag_grab_offset,
-                self.drag_start_cursor,
-            ) {
-                if (cur - start).length() > 4.0_f32 {
-                    self.moved_far = true;
+        // Only enter drag mode after moving more than 5px.
+        if self.pointer_down {
+            let primary_still_down = ctx.input(|i| i.pointer.primary_down());
+            if primary_still_down {
+                if let (Some(cur), Some(start)) = (cursor_screen_pos(ppp), self.drag_start_pos) {
+                    if !self.did_drag && (cur - start).length() > DRAG_THRESHOLD_PX {
+                        self.did_drag = true;
+                    }
+                    if self.did_drag {
+                        let grab = self.grab_offset.unwrap_or(egui::Vec2::ZERO);
+                        let next_pos = egui::pos2(
+                            (cur.x - grab.x)
+                                .clamp(0.0_f32, (screen.x - viewport.width()).max(0.0_f32)),
+                            (cur.y - grab.y)
+                                .clamp(0.0_f32, (screen.y - viewport.height()).max(0.0_f32)),
+                        );
+                        self.last_drag_pos = Some(next_pos);
+                        ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(next_pos));
+                        ctx.request_repaint();
+                    }
                 }
-                let next_pos = egui::pos2(
-                    (cur.x - grab.x).clamp(0.0_f32, (screen.x - viewport.width()).max(0.0_f32)),
-                    (cur.y - grab.y).clamp(0.0_f32, (screen.y - viewport.height()).max(0.0_f32)),
-                );
-                self.last_drag_pos = Some(next_pos);
-                ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(next_pos));
             } else {
-                let next_pos = current_outer_pos + sense_resp.drag_delta();
-                self.moved_far = true;
-                self.last_drag_pos = Some(next_pos);
-                ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(next_pos));
+                // Mouse released: cleanly snap if dragged, otherwise toggle immediately.
+                if self.did_drag {
+                    let final_pos = self.last_drag_pos.unwrap_or(current_outer_pos);
+                    let center = final_pos + viewport.size() * 0.5_f32;
+                    let (edge, offset) = snap_to_nearest_edge(center, screen);
+                    config.edge = edge;
+                    config.offset = offset;
+                    let _ = config.save();
+                    event = HandleEvent::Snapped;
+                } else {
+                    event = HandleEvent::ToggleDrawer;
+                }
+                self.pointer_down = false;
+                self.did_drag = false;
+                self.drag_start_pos = None;
+                self.grab_offset = None;
+                self.last_drag_pos = None;
             }
         }
 
-        if self.dragging && sense_resp.drag_stopped() {
-            self.dragging = false;
-            if self.moved_far {
-                let final_pos = self.last_drag_pos.unwrap_or(current_outer_pos);
-                let center = final_pos + viewport.size() * 0.5_f32;
-                let (edge, offset) = snap_to_nearest_edge(center, screen);
-                config.edge = edge;
-                config.offset = offset;
-                let _ = config.save();
-            } else {
-                clicked = true;
-            }
-            self.drag_grab_offset = None;
-            self.drag_start_cursor = None;
-            self.last_drag_pos = None;
-        } else if sense_resp.clicked() && !self.moved_far {
-            clicked = true;
-        }
+        // Single crisp rounded pill (no outer square stroke peeking behind rounded corners).
+        let painter = ctx.layer_painter(egui::LayerId::new(
+            egui::Order::Foreground,
+            egui::Id::new("gemdex_edge_handle_paint"),
+        ));
 
-        let alpha = if self.hovered || self.dragging || drawer_open {
-            245
+        let idle_bg = egui::Color32::from_rgba_unmultiplied(18, 18, 20, 100);
+        let active_bg = egui::Color32::from_rgba_unmultiplied(18, 18, 20, 200);
+        let bg = if self.hovered || self.did_drag || drawer_open {
+            active_bg
         } else {
-            77 // ~30% idle opacity
+            idle_bg
         };
-        let bg = egui::Color32::from_rgba_unmultiplied(20, 20, 20, if drawer_open { 205 } else { alpha });
-        let accent = egui::Color32::from_rgba_unmultiplied(255, 31, 31, alpha);
-        let arrow_col = egui::Color32::from_rgba_unmultiplied(255, 61, 61, alpha);
 
-        // Rounding flush against screen edge.
-        let r = 4.0_f32;
+        let border_col = if self.hovered || self.did_drag {
+            egui::Color32::from_rgba_unmultiplied(255, 61, 61, 180)
+        } else if drawer_open {
+            egui::Color32::from_rgba_unmultiplied(255, 255, 255, 24)
+        } else {
+            egui::Color32::from_rgba_unmultiplied(255, 255, 255, 36)
+        };
+
+        let arrow_col = if self.hovered || self.did_drag {
+            egui::Color32::from_rgb(255, 61, 61)
+        } else if drawer_open {
+            egui::Color32::from_rgba_unmultiplied(243, 244, 246, 200)
+        } else {
+            egui::Color32::from_rgba_unmultiplied(243, 244, 246, 110)
+        };
+
+        // Inset by 0.5px on stroke sides so the 1px border renders razor-sharp with zero corner bleed.
+        let r = 6.0_f32;
         let rounding = match config.edge {
             DockEdge::Right => egui::Rounding {
                 nw: r,
@@ -300,50 +334,39 @@ impl EdgeHandle {
             },
         };
 
-        response.rect_filled(rect, rounding, bg);
-        response.rect_stroke(rect, rounding, egui::Stroke::new(1.0_f32, accent));
+        let pill = rect.shrink(0.5_f32);
+        painter.rect_filled(pill, rounding, bg);
+        painter.rect_stroke(pill, rounding, egui::Stroke::new(1.0_f32, border_col));
 
-        // Draw crisp vector chevron arrow centered in the pill.
-        let c = rect.center();
-        let d = 4.0_f32;
-        let arrow_stroke = egui::Stroke::new(1.6_f32, arrow_col);
+        // Subtle razor-red accent pip when collapsed & hovered/idle
+        let c = pill.center();
+        let d = 3.8_f32;
+        let arrow_stroke = egui::Stroke::new(1.5_f32, arrow_col);
         let pts = match (config.edge, drawer_open) {
-            (DockEdge::Right, false) | (DockEdge::Left, true) => {
-                // Points left: ‹
-                [
-                    egui::pos2(c.x + d * 0.5_f32, c.y - d),
-                    egui::pos2(c.x - d * 0.6_f32, c.y),
-                    egui::pos2(c.x + d * 0.5_f32, c.y + d),
-                ]
-            }
-            (DockEdge::Right, true) | (DockEdge::Left, false) => {
-                // Points right: ›
-                [
-                    egui::pos2(c.x - d * 0.5_f32, c.y - d),
-                    egui::pos2(c.x + d * 0.6_f32, c.y),
-                    egui::pos2(c.x - d * 0.5_f32, c.y + d),
-                ]
-            }
-            (DockEdge::Top, false) | (DockEdge::Bottom, true) => {
-                // Points down: ⌄
-                [
-                    egui::pos2(c.x - d, c.y - d * 0.5_f32),
-                    egui::pos2(c.x, c.y + d * 0.6_f32),
-                    egui::pos2(c.x + d, c.y - d * 0.5_f32),
-                ]
-            }
-            (DockEdge::Top, true) | (DockEdge::Bottom, false) => {
-                // Points up: ⌃
-                [
-                    egui::pos2(c.x - d, c.y + d * 0.5_f32),
-                    egui::pos2(c.x, c.y - d * 0.6_f32),
-                    egui::pos2(c.x + d, c.y + d * 0.5_f32),
-                ]
-            }
+            (DockEdge::Right, false) | (DockEdge::Left, true) => [
+                egui::pos2(c.x + d * 0.45_f32, c.y - d),
+                egui::pos2(c.x - d * 0.55_f32, c.y),
+                egui::pos2(c.x + d * 0.45_f32, c.y + d),
+            ],
+            (DockEdge::Right, true) | (DockEdge::Left, false) => [
+                egui::pos2(c.x - d * 0.45_f32, c.y - d),
+                egui::pos2(c.x + d * 0.55_f32, c.y),
+                egui::pos2(c.x - d * 0.45_f32, c.y + d),
+            ],
+            (DockEdge::Top, false) | (DockEdge::Bottom, true) => [
+                egui::pos2(c.x - d, c.y - d * 0.45_f32),
+                egui::pos2(c.x, c.y + d * 0.55_f32),
+                egui::pos2(c.x + d, c.y - d * 0.45_f32),
+            ],
+            (DockEdge::Top, true) | (DockEdge::Bottom, false) => [
+                egui::pos2(c.x - d, c.y + d * 0.45_f32),
+                egui::pos2(c.x, c.y - d * 0.55_f32),
+                egui::pos2(c.x + d, c.y + d * 0.45_f32),
+            ],
         };
-        response.line_segment([pts[0], pts[1]], arrow_stroke);
-        response.line_segment([pts[1], pts[2]], arrow_stroke);
+        painter.line_segment([pts[0], pts[1]], arrow_stroke);
+        painter.line_segment([pts[1], pts[2]], arrow_stroke);
 
-        clicked
+        event
     }
 }
