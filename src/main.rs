@@ -10,12 +10,15 @@ use eframe::egui;
 use system::tray::TrayController;
 use ui::drawer::{DrawerPanel, DRAWER_HEIGHT, DRAWER_WIDTH};
 use ui::handle::{
-    compute_viewport_rect, monitor_size_logical, EdgeHandle, HandleEvent, HANDLE_LENGTH,
-    HANDLE_THICKNESS,
+    compute_viewport_rect, monitor_size_logical, EdgeHandle, HandleEvent, HANDLE_COLLAPSED_W,
+    HANDLE_LENGTH,
 };
 
 fn main() -> eframe::Result<()> {
     let config = GemDexConfig::load();
+    if config.auto_launch {
+        let _ = system::startup::set_auto_launch(true);
+    }
 
     let viewport = egui::ViewportBuilder::default()
         .with_title("GemDex")
@@ -24,7 +27,7 @@ fn main() -> eframe::Result<()> {
         .with_always_on_top()
         .with_taskbar(false)
         .with_resizable(false)
-        .with_inner_size([HANDLE_THICKNESS, HANDLE_LENGTH]);
+        .with_inner_size([HANDLE_COLLAPSED_W, HANDLE_LENGTH]);
 
     let options = eframe::NativeOptions {
         viewport,
@@ -38,44 +41,110 @@ fn main() -> eframe::Result<()> {
     )
 }
 
-#[cfg(windows)]
-fn apply_dwm_vibrancy<W: raw_window_handle::HasWindowHandle>(target: &W) -> bool {
-    let tint = Some((16, 16, 18, 160));
-    match window_vibrancy::apply_acrylic(target, tint) {
-        Ok(()) => true,
-        Err(err) => {
-            eprintln!("[GemDex] apply_acrylic failed: {err:?}; falling back to apply_blur");
-            match window_vibrancy::apply_blur(target, tint) {
-                Ok(()) => true,
-                Err(blur_err) => {
-                    eprintln!("[GemDex] apply_blur fallback also failed: {blur_err:?}");
-                    false
+/// Appends Windows system fallback fonts so Hebrew, Arabic, Indic, Cyrillic, and Greek render cleanly.
+fn install_system_fonts(ctx: &egui::Context) {
+    let mut fonts = egui::FontDefinitions::default();
+    let candidates = [
+        ("segoeui", r"C:\Windows\Fonts\segoeui.ttf", true, true),
+        ("consola", r"C:\Windows\Fonts\consola.ttf", false, true),
+        ("arial", r"C:\Windows\Fonts\arial.ttf", true, true),
+        ("nirmala", r"C:\Windows\Fonts\Nirmala.ttf", true, true),
+    ];
+
+    for (name, path, add_prop, add_mono) in candidates {
+        if let Ok(bytes) = std::fs::read(path) {
+            fonts
+                .font_data
+                .insert(name.to_owned(), egui::FontData::from_owned(bytes));
+            if add_prop {
+                if let Some(fam) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
+                    if name == "segoeui" {
+                        fam.insert(0, name.to_owned());
+                    } else {
+                        fam.push(name.to_owned());
+                    }
                 }
+            }
+            if add_mono {
+                if let Some(fam) = fonts.families.get_mut(&egui::FontFamily::Monospace) {
+                    if name == "consola" {
+                        fam.insert(0, name.to_owned());
+                    } else {
+                        fam.push(name.to_owned());
+                    }
+                }
+            }
+        }
+    }
+
+    ctx.set_fonts(fonts);
+}
+
+#[cfg(windows)]
+#[link(name = "dwmapi")]
+extern "system" {
+    fn DwmSetWindowAttribute(
+        hwnd: *mut core::ffi::c_void,
+        dw_attribute: u32,
+        pv_attribute: *const core::ffi::c_void,
+        cb_attribute: u32,
+    ) -> i32;
+}
+
+/// Strips `WS_EX_APPWINDOW`, sets `WS_EX_TOOLWINDOW`, triggers `SWP_FRAMECHANGED`,
+/// and enables Windows 11 native rounded corners (`DWMWA_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND`).
+#[cfg(windows)]
+fn apply_native_window_chrome<W: raw_window_handle::HasWindowHandle>(target: &W) {
+    use raw_window_handle::RawWindowHandle;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, SWP_FRAMECHANGED,
+        SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+    };
+
+    if let Ok(handle) = target.window_handle() {
+        if let RawWindowHandle::Win32(win32) = handle.as_raw() {
+            let hwnd = win32.hwnd.get() as *mut core::ffi::c_void;
+            unsafe {
+                let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+                let next = (style & !(WS_EX_APPWINDOW as isize)) | (WS_EX_TOOLWINDOW as isize);
+                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next);
+                SetWindowPos(
+                    hwnd,
+                    std::ptr::null_mut(),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER,
+                );
+
+                // DWMWA_WINDOW_CORNER_PREFERENCE = 33, DWMWCP_ROUND = 2
+                let corner_pref: u32 = 2;
+                let _ = DwmSetWindowAttribute(
+                    hwnd,
+                    33,
+                    (&corner_pref as *const u32).cast(),
+                    std::mem::size_of::<u32>() as u32,
+                );
             }
         }
     }
 }
 
 #[cfg(windows)]
-fn apply_windows_effects(cc: &eframe::CreationContext<'_>) -> bool {
-    let vibrancy_ok = apply_dwm_vibrancy(cc);
-
-    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GetWindowLongPtrW, SetWindowLongPtrW, GWL_EXSTYLE, WS_EX_TOOLWINDOW,
-    };
-
-    if let Ok(handle) = cc.window_handle() {
-        if let RawWindowHandle::Win32(win32) = handle.as_raw() {
-            let hwnd = win32.hwnd.get() as *mut core::ffi::c_void;
-            unsafe {
-                let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style | WS_EX_TOOLWINDOW as isize);
+fn set_acrylic_enabled<W: raw_window_handle::HasWindowHandle>(target: &W, enable: bool) {
+    if enable {
+        let tint = Some((16, 16, 18, 184));
+        if let Err(err) = window_vibrancy::apply_acrylic(target, tint) {
+            eprintln!("[GemDex] apply_acrylic failed: {err:?}; falling back to apply_blur");
+            if let Err(blur_err) = window_vibrancy::apply_blur(target, tint) {
+                eprintln!("[GemDex] apply_blur fallback failed: {blur_err:?}");
             }
         }
+    } else {
+        let _ = window_vibrancy::clear_acrylic(target);
+        let _ = window_vibrancy::clear_blur(target);
     }
-
-    vibrancy_ok
 }
 
 struct GemDexApp {
@@ -88,47 +157,60 @@ struct GemDexApp {
     needs_viewport_sync: bool,
     last_pos: egui::Pos2,
     #[cfg(windows)]
-    vibrancy_applied: bool,
+    chrome_applied: bool,
+    #[cfg(windows)]
+    acrylic_active: bool,
 }
 
 impl GemDexApp {
     fn new(cc: &eframe::CreationContext<'_>, config: GemDexConfig) -> Self {
-        #[cfg(windows)]
-        let vibrancy_applied = apply_windows_effects(cc);
+        install_system_fonts(&cc.egui_ctx);
 
-        // Keep base surfaces transparent and tame egui's bright default button/dropdown outlines.
-        let subtle_border = egui::Color32::from_rgba_unmultiplied(255, 255, 255, 20);
-        let hover_border = egui::Color32::from_rgba_unmultiplied(255, 255, 255, 36);
-        let translucent_ctrl = egui::Color32::from_rgba_unmultiplied(255, 255, 255, 10);
-        let translucent_hover = egui::Color32::from_rgba_unmultiplied(255, 255, 255, 18);
+        #[cfg(windows)]
+        {
+            apply_native_window_chrome(cc);
+            // Start collapsed: NO apply_acrylic behind the 20x64 handle pill.
+            set_acrylic_enabled(cc, false);
+        }
+
+        // Visual palette: opaque #18181B popups, subtle dividers, razor-red focus rings.
+        let subtle_border = egui::Color32::from_rgba_unmultiplied(255, 255, 255, 18);
+        let popup_border = egui::Color32::from_rgba_unmultiplied(255, 255, 255, 28);
+        let elevated = egui::Color32::from_rgba_unmultiplied(255, 255, 255, 11);
+        let elevated_hover = egui::Color32::from_rgba_unmultiplied(255, 255, 255, 20);
+        let focus_ring = egui::Color32::from_rgba_unmultiplied(255, 31, 31, 166);
 
         let mut visuals = egui::Visuals::dark();
-        visuals.window_fill = egui::Color32::TRANSPARENT;
-        visuals.panel_fill = egui::Color32::TRANSPARENT;
-        visuals.extreme_bg_color = egui::Color32::from_rgba_unmultiplied(12, 12, 14, 155);
-        visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0_f32, subtle_border);
-        visuals.widgets.inactive.bg_fill = translucent_ctrl;
-        visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0_f32, subtle_border);
-        visuals.widgets.inactive.rounding = egui::Rounding::same(4.0_f32);
-        visuals.widgets.hovered.bg_fill = translucent_hover;
-        visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0_f32, hover_border);
-        visuals.widgets.hovered.rounding = egui::Rounding::same(4.0_f32);
-        visuals.widgets.active.bg_stroke =
-            egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(255, 31, 31));
-        visuals.widgets.active.rounding = egui::Rounding::same(4.0_f32);
-        visuals.widgets.open.bg_fill = egui::Color32::from_rgba_unmultiplied(22, 22, 26, 215);
-        visuals.widgets.open.bg_stroke = egui::Stroke::new(1.0_f32, hover_border);
-        visuals.widgets.open.rounding = egui::Rounding::same(4.0_f32);
-        visuals.selection.bg_fill = egui::Color32::from_rgba_unmultiplied(255, 31, 31, 70);
-        visuals.selection.stroke = egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(255, 61, 61));
-        visuals.window_stroke = egui::Stroke::new(1.0_f32, subtle_border);
+        // 100% opaque #18181B popups/dropdowns so language menus never bleed through.
+        visuals.window_fill = egui::Color32::from_rgb(24, 24, 27);
+        visuals.window_stroke = egui::Stroke::new(1.0_f32, popup_border);
         visuals.window_rounding = egui::Rounding::same(6.0_f32);
-        visuals.menu_rounding = egui::Rounding::same(4.0_f32);
+        visuals.menu_rounding = egui::Rounding::same(6.0_f32);
+        visuals.panel_fill = egui::Color32::TRANSPARENT;
+        visuals.extreme_bg_color = elevated;
+        visuals.override_text_color = Some(egui::Color32::from_rgb(244, 244, 245));
+
+        visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0_f32, subtle_border);
+        visuals.widgets.inactive.bg_fill = elevated;
+        visuals.widgets.inactive.bg_stroke = egui::Stroke::NONE;
+        visuals.widgets.inactive.rounding = egui::Rounding::same(6.0_f32);
+        visuals.widgets.hovered.bg_fill = elevated_hover;
+        visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0_f32, popup_border);
+        visuals.widgets.hovered.rounding = egui::Rounding::same(6.0_f32);
+        visuals.widgets.active.bg_fill = elevated_hover;
+        visuals.widgets.active.bg_stroke = egui::Stroke::new(1.0_f32, focus_ring);
+        visuals.widgets.active.rounding = egui::Rounding::same(6.0_f32);
+        visuals.widgets.open.bg_fill = egui::Color32::from_rgb(24, 24, 27);
+        visuals.widgets.open.bg_stroke = egui::Stroke::new(1.0_f32, popup_border);
+        visuals.widgets.open.rounding = egui::Rounding::same(6.0_f32);
+
+        visuals.selection.bg_fill = egui::Color32::from_rgba_unmultiplied(255, 31, 31, 75);
+        visuals.selection.stroke = egui::Stroke::new(1.0_f32, focus_ring);
         visuals.popup_shadow = egui::epaint::Shadow::NONE;
         visuals.window_shadow = egui::epaint::Shadow::NONE;
         cc.egui_ctx.set_visuals(visuals);
 
-        let tray = TrayController::new().ok();
+        let tray = TrayController::new(config.auto_launch).ok();
 
         Self {
             config,
@@ -140,7 +222,9 @@ impl GemDexApp {
             needs_viewport_sync: true,
             last_pos: egui::Pos2::ZERO,
             #[cfg(windows)]
-            vibrancy_applied,
+            chrome_applied: true,
+            #[cfg(windows)]
+            acrylic_active: false,
         }
     }
 
@@ -159,22 +243,26 @@ impl GemDexApp {
 }
 
 impl eframe::App for GemDexApp {
-    /// Return fully transparent `[0, 0, 0, 0]` so Windows DWM Acrylic blur is never occluded.
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
         [0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32]
     }
 
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         #[cfg(windows)]
-        if !self.vibrancy_applied {
-            self.vibrancy_applied = apply_dwm_vibrancy(frame);
+        if !self.chrome_applied {
+            apply_native_window_chrome(frame);
+            self.chrome_applied = true;
         }
-        #[cfg(not(windows))]
-        let _ = frame;
 
         if let Some(tray) = &self._tray {
             if let Some(action) = tray.poll_action() {
                 match action {
+                    system::tray::TrayAction::OpenDrawer => {
+                        self.drawer.open = true;
+                        self.needs_viewport_sync = true;
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                        ctx.request_repaint();
+                    }
                     system::tray::TrayAction::ResetPosition => {
                         self.config = GemDexConfig::default();
                         let _ = self.config.save();
@@ -184,6 +272,7 @@ impl eframe::App for GemDexApp {
                         let next = !self.config.auto_launch;
                         if system::startup::set_auto_launch(next).is_ok() {
                             self.config.auto_launch = next;
+                            tray.set_startup_checked(next);
                             let _ = self.config.save();
                         }
                     }
@@ -194,8 +283,19 @@ impl eframe::App for GemDexApp {
             }
         }
 
-        // Advance background tasks, timers, translator thread, and ease-out cubic animation.
         let animation_just_finished = self.drawer.tick(ctx);
+
+        // Toggle DWM Acrylic ONLY when drawer is visible; clear completely when collapsed.
+        #[cfg(windows)]
+        {
+            let should_acrylic = self.drawer.progress > 0.02_f32;
+            if should_acrylic != self.acrylic_active || (animation_just_finished && should_acrylic) {
+                set_acrylic_enabled(frame, should_acrylic);
+                self.acrylic_active = should_acrylic;
+            }
+        }
+        #[cfg(not(windows))]
+        let _ = (frame, animation_just_finished);
 
         // Auto-hide drawer on focus loss (skip while dragging or eyedropper is active).
         let focused = ctx.input(|i| i.focused);
@@ -217,21 +317,15 @@ impl eframe::App for GemDexApp {
             self.apply_dock_geometry(ctx);
         }
 
-        // Re-apply DWM Acrylic once after an InnerSize animation finishes in case DWM dropped it.
-        #[cfg(windows)]
-        if animation_just_finished {
-            self.vibrancy_applied = apply_dwm_vibrancy(frame);
-        }
-        #[cfg(not(windows))]
-        let _ = animation_just_finished;
+        let eased = self.drawer.eased_progress();
 
-        // Render translucent drawer flush against the outer screen edge.
-        self.drawer.show(ctx, &self.config);
+        // Render drawer shell + active tool inside the non-handle area.
+        self.drawer.show(ctx, &self.config, eased);
 
-        // Render seamless handle pill & handle click vs. drag-to-snap cleanly.
+        // Render flush edge handle pill / integrated collapse strip.
         match self
             .handle
-            .show(ctx, &mut self.config, self.drawer.open, self.last_pos)
+            .show(ctx, &mut self.config, self.drawer.open, eased, self.last_pos)
         {
             HandleEvent::ToggleDrawer => {
                 self.drawer.toggle();

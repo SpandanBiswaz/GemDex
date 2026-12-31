@@ -73,6 +73,7 @@ pub fn base64_encode(input: &str) -> String {
     out
 }
 
+#[cfg(test)]
 pub fn base64_decode(input: &str) -> Result<String, String> {
     let clean: Vec<u8> = input.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
     if clean.len() % 4 != 0 {
@@ -110,6 +111,7 @@ pub fn url_encode(input: &str) -> String {
     super::translator::url_encode_query(input)
 }
 
+#[cfg(test)]
 pub fn url_decode(input: &str) -> Result<String, String> {
     let bytes = input.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());

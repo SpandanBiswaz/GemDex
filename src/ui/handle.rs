@@ -1,7 +1,8 @@
 use crate::config::{DockEdge, GemDexConfig};
 use eframe::egui;
 
-pub const HANDLE_THICKNESS: f32 = 22.0_f32;
+pub const HANDLE_COLLAPSED_W: f32 = 20.0_f32;
+pub const HANDLE_OPEN_STRIP: f32 = 14.0_f32;
 pub const HANDLE_LENGTH: f32 = 64.0_f32;
 const DRAG_THRESHOLD_PX: f32 = 5.0_f32;
 
@@ -72,6 +73,11 @@ pub fn snap_to_nearest_edge(center: egui::Pos2, screen: egui::Vec2) -> (DockEdge
     }
 }
 
+/// Returns the active handle strip thickness (`20px` collapsed, `14px` integrated when open).
+pub fn active_strip_thickness(eased: f32) -> f32 {
+    HANDLE_COLLAPSED_W + (HANDLE_OPEN_STRIP - HANDLE_COLLAPSED_W) * eased.clamp(0.0_f32, 1.0_f32)
+}
+
 /// Computes the exact flush viewport `(outer_pos, inner_size)` for the docked edge.
 pub fn compute_viewport_rect(
     config: &GemDexConfig,
@@ -81,9 +87,10 @@ pub fn compute_viewport_rect(
     drawer_h: f32,
 ) -> (egui::Pos2, egui::Vec2) {
     let t = eased.clamp(0.0_f32, 1.0_f32);
+    let strip = active_strip_thickness(t);
     match config.edge {
         DockEdge::Right => {
-            let win_w = HANDLE_THICKNESS + drawer_w * t;
+            let win_w = strip + drawer_w * t;
             let win_h = HANDLE_LENGTH + (drawer_h - HANDLE_LENGTH) * t;
             let x = (screen.x - win_w).max(0.0_f32);
             let max_y = (screen.y - win_h).max(0.0_f32);
@@ -91,7 +98,7 @@ pub fn compute_viewport_rect(
             (egui::pos2(x, y), egui::vec2(win_w, win_h))
         }
         DockEdge::Left => {
-            let win_w = HANDLE_THICKNESS + drawer_w * t;
+            let win_w = strip + drawer_w * t;
             let win_h = HANDLE_LENGTH + (drawer_h - HANDLE_LENGTH) * t;
             let max_y = (screen.y - win_h).max(0.0_f32);
             let y = (screen.y * config.offset - win_h * 0.5_f32).clamp(0.0_f32, max_y);
@@ -99,14 +106,14 @@ pub fn compute_viewport_rect(
         }
         DockEdge::Top => {
             let win_w = HANDLE_LENGTH + (drawer_w - HANDLE_LENGTH) * t;
-            let win_h = HANDLE_THICKNESS + drawer_h * t;
+            let win_h = strip + drawer_h * t;
             let max_x = (screen.x - win_w).max(0.0_f32);
             let x = (screen.x * config.offset - win_w * 0.5_f32).clamp(0.0_f32, max_x);
             (egui::pos2(x, 0.0_f32), egui::vec2(win_w, win_h))
         }
         DockEdge::Bottom => {
             let win_w = HANDLE_LENGTH + (drawer_w - HANDLE_LENGTH) * t;
-            let win_h = HANDLE_THICKNESS + drawer_h * t;
+            let win_h = strip + drawer_h * t;
             let max_x = (screen.x - win_w).max(0.0_f32);
             let x = (screen.x * config.offset - win_w * 0.5_f32).clamp(0.0_f32, max_x);
             let y = (screen.y - win_h).max(0.0_f32);
@@ -121,7 +128,7 @@ pub enum HandleEvent {
     Snapped,
 }
 
-/// Native flush edge handle pill with clean click-vs-drag separation (`> 5px` threshold).
+/// Native flush edge handle pill (`20×64` collapsed, `14px` integrated strip when open).
 pub struct EdgeHandle {
     hovered: bool,
     pointer_down: bool,
@@ -147,78 +154,99 @@ impl EdgeHandle {
         self.did_drag
     }
 
-    /// Computes the handle's local rect inside the current viewport so it never overlaps the drawer.
-    pub fn local_rect(edge: DockEdge, viewport: egui::Rect) -> egui::Rect {
+    /// Computes the handle strip rect inside the current viewport.
+    pub fn local_rect(edge: DockEdge, viewport: egui::Rect, eased: f32) -> egui::Rect {
+        let is_open = eased > 0.02_f32;
+        let strip = active_strip_thickness(eased);
         match edge {
             DockEdge::Right => {
-                let cy = viewport.center().y;
-                egui::Rect::from_min_size(
-                    egui::pos2(0.0_f32, (cy - HANDLE_LENGTH * 0.5_f32).max(0.0_f32)),
-                    egui::vec2(HANDLE_THICKNESS, HANDLE_LENGTH.min(viewport.height())),
-                )
+                if is_open {
+                    egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(strip, viewport.height()),
+                    )
+                } else {
+                    egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(strip, HANDLE_LENGTH.min(viewport.height())),
+                    )
+                }
             }
             DockEdge::Left => {
-                let cy = viewport.center().y;
-                egui::Rect::from_min_size(
-                    egui::pos2(
-                        (viewport.width() - HANDLE_THICKNESS).max(0.0_f32),
-                        (cy - HANDLE_LENGTH * 0.5_f32).max(0.0_f32),
-                    ),
-                    egui::vec2(HANDLE_THICKNESS, HANDLE_LENGTH.min(viewport.height())),
-                )
+                let x = (viewport.width() - strip).max(0.0_f32);
+                if is_open {
+                    egui::Rect::from_min_size(
+                        egui::pos2(x, 0.0_f32),
+                        egui::vec2(strip, viewport.height()),
+                    )
+                } else {
+                    egui::Rect::from_min_size(
+                        egui::pos2(x, 0.0_f32),
+                        egui::vec2(strip, HANDLE_LENGTH.min(viewport.height())),
+                    )
+                }
             }
             DockEdge::Top => {
-                let cx = viewport.center().x;
-                egui::Rect::from_min_size(
-                    egui::pos2(
-                        (cx - HANDLE_LENGTH * 0.5_f32).max(0.0_f32),
-                        (viewport.height() - HANDLE_THICKNESS).max(0.0_f32),
-                    ),
-                    egui::vec2(HANDLE_LENGTH.min(viewport.width()), HANDLE_THICKNESS),
-                )
+                let y = (viewport.height() - strip).max(0.0_f32);
+                if is_open {
+                    egui::Rect::from_min_size(
+                        egui::pos2(0.0_f32, y),
+                        egui::vec2(viewport.width(), strip),
+                    )
+                } else {
+                    egui::Rect::from_min_size(
+                        egui::pos2(0.0_f32, y),
+                        egui::vec2(HANDLE_LENGTH.min(viewport.width()), strip),
+                    )
+                }
             }
             DockEdge::Bottom => {
-                let cx = viewport.center().x;
-                egui::Rect::from_min_size(
-                    egui::pos2((cx - HANDLE_LENGTH * 0.5_f32).max(0.0_f32), 0.0_f32),
-                    egui::vec2(HANDLE_LENGTH.min(viewport.width()), HANDLE_THICKNESS),
-                )
+                if is_open {
+                    egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(viewport.width(), strip),
+                    )
+                } else {
+                    egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(HANDLE_LENGTH.min(viewport.width()), strip),
+                    )
+                }
             }
         }
     }
 
-    /// Renders the seamless rounded handle pill and cleanly separates click vs. drag (`> 5px`).
     pub fn show(
         &mut self,
         ctx: &egui::Context,
         config: &mut GemDexConfig,
         drawer_open: bool,
+        eased: f32,
         current_outer_pos: egui::Pos2,
     ) -> HandleEvent {
         let mut event = HandleEvent::None;
         let viewport = ctx.screen_rect();
-        let rect = Self::local_rect(config.edge, viewport);
+        let rect = Self::local_rect(config.edge, viewport, eased);
         let screen = monitor_size_logical(ctx);
         let ppp = ctx.pixels_per_point();
 
         let id = egui::Id::new("gemdex_edge_handle_area");
-        let resp = egui::Area::new(id)
+        let sense_resp = egui::Area::new(id)
             .order(egui::Order::Foreground)
             .fixed_pos(rect.min)
             .show(ctx, |ui| {
-                egui::Frame::none().show(ui, |ui| {
-                    let (pill_rect, r) =
-                        ui.allocate_exact_size(rect.size(), egui::Sense::click_and_drag());
-                    (pill_rect, r)
-                })
-                .inner
+                egui::Frame::none()
+                    .show(ui, |ui| {
+                        let (_, r) =
+                            ui.allocate_exact_size(rect.size(), egui::Sense::click_and_drag());
+                        r
+                    })
+                    .inner
             })
             .inner;
 
-        let (_pill_rect, sense_resp) = resp;
         self.hovered = sense_resp.hovered();
 
-        // Track press start cleanly in screen space (falling back to egui pointer pos).
         if sense_resp.is_pointer_button_down_on() && !self.pointer_down {
             self.pointer_down = true;
             self.did_drag = false;
@@ -233,7 +261,6 @@ impl EdgeHandle {
             }
         }
 
-        // Only enter drag mode after moving more than 5px.
         if self.pointer_down {
             let primary_still_down = ctx.input(|i| i.pointer.primary_down());
             if primary_still_down {
@@ -255,7 +282,6 @@ impl EdgeHandle {
                     }
                 }
             } else {
-                // Mouse released: cleanly snap if dragged, otherwise toggle immediately.
                 if self.did_drag {
                     let final_pos = self.last_drag_pos.unwrap_or(current_outer_pos);
                     let center = final_pos + viewport.size() * 0.5_f32;
@@ -275,72 +301,69 @@ impl EdgeHandle {
             }
         }
 
-        // Single crisp rounded pill (no outer square stroke peeking behind rounded corners).
         let painter = ctx.layer_painter(egui::LayerId::new(
             egui::Order::Foreground,
             egui::Id::new("gemdex_edge_handle_paint"),
         ));
 
-        let idle_bg = egui::Color32::from_rgba_unmultiplied(18, 18, 20, 100);
-        let active_bg = egui::Color32::from_rgba_unmultiplied(18, 18, 20, 200);
-        let bg = if self.hovered || self.did_drag || drawer_open {
-            active_bg
+        let is_open = eased > 0.02_f32;
+        if is_open {
+            // Integrated 14px flush collapse strip matching drawer glass
+            let bg = if self.hovered {
+                egui::Color32::from_rgba_unmultiplied(30, 30, 34, 210)
+            } else {
+                egui::Color32::from_rgba_unmultiplied(16, 16, 18, 184)
+            };
+            let r = 8.0_f32;
+            let rounding = match config.edge {
+                DockEdge::Right => egui::Rounding { nw: r, ne: 0.0_f32, sw: r, se: 0.0_f32 },
+                DockEdge::Left => egui::Rounding { nw: 0.0_f32, ne: r, sw: 0.0_f32, se: r },
+                DockEdge::Top => egui::Rounding { nw: 0.0_f32, ne: 0.0_f32, sw: r, se: r },
+                DockEdge::Bottom => egui::Rounding { nw: r, ne: r, sw: 0.0_f32, se: 0.0_f32 },
+            };
+            painter.rect_filled(rect, rounding, bg);
+            // Faint divider separating strip from drawer content
+            let div = egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 18));
+            match config.edge {
+                DockEdge::Right => painter.line_segment([rect.right_top(), rect.right_bottom()], div),
+                DockEdge::Left => painter.line_segment([rect.left_top(), rect.left_bottom()], div),
+                DockEdge::Top => painter.line_segment([rect.left_top(), rect.right_top()], div),
+                DockEdge::Bottom => painter.line_segment([rect.left_bottom(), rect.right_bottom()], div),
+            };
         } else {
-            idle_bg
-        };
+            // Collapsed 20x64 pill — NO apply_acrylic behind it, zero square halo
+            let bg = if self.hovered || self.did_drag {
+                egui::Color32::from_rgba_unmultiplied(24, 24, 27, 235)
+            } else {
+                egui::Color32::from_rgba_unmultiplied(18, 18, 20, 110)
+            };
+            let border = if self.hovered || self.did_drag {
+                egui::Color32::from_rgba_unmultiplied(255, 61, 61, 180)
+            } else {
+                egui::Color32::from_rgba_unmultiplied(255, 255, 255, 36)
+            };
+            let r = 8.0_f32;
+            let rounding = match config.edge {
+                DockEdge::Right => egui::Rounding { nw: r, ne: 0.0_f32, sw: r, se: 0.0_f32 },
+                DockEdge::Left => egui::Rounding { nw: 0.0_f32, ne: r, sw: 0.0_f32, se: r },
+                DockEdge::Top => egui::Rounding { nw: 0.0_f32, ne: 0.0_f32, sw: r, se: r },
+                DockEdge::Bottom => egui::Rounding { nw: r, ne: r, sw: 0.0_f32, se: 0.0_f32 },
+            };
+            let pill = rect.shrink(0.5_f32);
+            painter.rect_filled(pill, rounding, bg);
+            painter.rect_stroke(pill, rounding, egui::Stroke::new(1.0_f32, border));
+        }
 
-        let border_col = if self.hovered || self.did_drag {
-            egui::Color32::from_rgba_unmultiplied(255, 61, 61, 180)
-        } else if drawer_open {
-            egui::Color32::from_rgba_unmultiplied(255, 255, 255, 24)
-        } else {
-            egui::Color32::from_rgba_unmultiplied(255, 255, 255, 36)
-        };
-
+        // Crisp chevron indicator centered in the handle
         let arrow_col = if self.hovered || self.did_drag {
             egui::Color32::from_rgb(255, 61, 61)
         } else if drawer_open {
-            egui::Color32::from_rgba_unmultiplied(243, 244, 246, 200)
+            egui::Color32::from_rgb(161, 161, 170)
         } else {
-            egui::Color32::from_rgba_unmultiplied(243, 244, 246, 110)
+            egui::Color32::from_rgba_unmultiplied(244, 244, 245, 130)
         };
-
-        // Inset by 0.5px on stroke sides so the 1px border renders razor-sharp with zero corner bleed.
-        let r = 6.0_f32;
-        let rounding = match config.edge {
-            DockEdge::Right => egui::Rounding {
-                nw: r,
-                ne: 0.0_f32,
-                sw: r,
-                se: 0.0_f32,
-            },
-            DockEdge::Left => egui::Rounding {
-                nw: 0.0_f32,
-                ne: r,
-                sw: 0.0_f32,
-                se: r,
-            },
-            DockEdge::Top => egui::Rounding {
-                nw: 0.0_f32,
-                ne: 0.0_f32,
-                sw: r,
-                se: r,
-            },
-            DockEdge::Bottom => egui::Rounding {
-                nw: r,
-                ne: r,
-                sw: 0.0_f32,
-                se: 0.0_f32,
-            },
-        };
-
-        let pill = rect.shrink(0.5_f32);
-        painter.rect_filled(pill, rounding, bg);
-        painter.rect_stroke(pill, rounding, egui::Stroke::new(1.0_f32, border_col));
-
-        // Subtle razor-red accent pip when collapsed & hovered/idle
-        let c = pill.center();
-        let d = 3.8_f32;
+        let c = rect.center();
+        let d = if is_open { 3.0_f32 } else { 3.8_f32 };
         let arrow_stroke = egui::Stroke::new(1.5_f32, arrow_col);
         let pts = match (config.edge, drawer_open) {
             (DockEdge::Right, false) | (DockEdge::Left, true) => [

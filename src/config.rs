@@ -11,6 +11,10 @@ pub enum DockEdge {
     Bottom,
 }
 
+fn default_true() -> bool {
+    true
+}
+
 /// Persisted user configuration stored at `%APPDATA%/GemDex/config.json`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GemDexConfig {
@@ -18,7 +22,8 @@ pub struct GemDexConfig {
     pub edge: DockEdge,
     /// Normalized offset along the docked edge in `[0.0, 1.0]` (default: `0.40`).
     pub offset: f32,
-    /// Whether GemDex starts automatically with Windows.
+    /// Whether GemDex starts automatically with Windows (default: `true`).
+    #[serde(default = "default_true", alias = "launch_at_startup")]
     pub auto_launch: bool,
 }
 
@@ -26,8 +31,8 @@ impl Default for GemDexConfig {
     fn default() -> Self {
         Self {
             edge: DockEdge::Right,
-            offset: 0.40,
-            auto_launch: false,
+            offset: 0.40_f32,
+            auto_launch: true,
         }
     }
 }

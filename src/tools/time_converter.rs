@@ -1,4 +1,5 @@
 use chrono::{Local, NaiveTime, TimeZone, Utc};
+#[cfg(test)]
 use chrono_tz::Tz;
 
 /// Common timezone presets shown in the drawer.
@@ -12,6 +13,7 @@ pub const PRESETS: &[(&str, &str)] = &[
 ];
 
 /// Converts a UTC timestamp (or `None` for current time) to a target IANA timezone offline.
+#[cfg(test)]
 pub fn convert_time(base_utc: chrono::DateTime<Utc>, tz_name: &str) -> Result<String, String> {
     let tz: Tz = tz_name
         .parse()
@@ -40,6 +42,7 @@ pub fn parse_base_time(input: &str) -> Result<chrono::DateTime<Utc>, String> {
 }
 
 /// Returns converted times for all preset timezones.
+#[cfg(test)]
 pub fn convert_all_presets(base_utc: chrono::DateTime<Utc>) -> Vec<(&'static str, String)> {
     PRESETS
         .iter()

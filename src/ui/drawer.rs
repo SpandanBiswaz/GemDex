@@ -6,29 +6,34 @@ use crate::tools::time_converter;
 use crate::tools::translator::{self, TranslatorState};
 use crate::tools::unit_converter::{self, UnitCategory};
 use crate::tools::{calculator, scratchpad};
-use crate::ui::handle::HANDLE_THICKNESS;
+use crate::ui::handle::active_strip_thickness;
+use chrono::{Datelike, Local, Utc};
+use chrono_tz::Tz;
 use eframe::egui::{self, Color32, Pos2, Rect, RichText, Rounding, Stroke, Vec2};
 use std::time::{Duration, Instant};
 
 pub const DRAWER_WIDTH: f32 = 360.0_f32;
-pub const DRAWER_HEIGHT: f32 = 448.0_f32;
+pub const DRAWER_HEIGHT: f32 = 440.0_f32;
 
-const ACCENT: Color32 = Color32::from_rgb(255, 31, 31);
-const ACCENT_LIGHT: Color32 = Color32::from_rgb(255, 61, 61);
-const TEXT_PRIMARY: Color32 = Color32::from_rgb(243, 244, 246);
-const TEXT_MUTED: Color32 = Color32::from_rgb(156, 163, 175);
+// Exact blueprint palette tokens
+const ACCENT: Color32 = Color32::from_rgb(255, 31, 31); // #FF1F1F
+const ACCENT_HOVER: Color32 = Color32::from_rgb(255, 61, 61); // #FF3D3D
+const TEXT_PRIMARY: Color32 = Color32::from_rgb(244, 244, 245); // #F4F4F5
+const TEXT_SECONDARY: Color32 = Color32::from_rgb(161, 161, 170); // #A1A1AA
+const TEXT_MUTED: Color32 = Color32::from_rgb(113, 113, 122); // #71717A
+const POPUP_OPAQUE: Color32 = Color32::from_rgb(24, 24, 27); // #18181B
 
-fn bg_drawer() -> Color32 {
-    Color32::from_rgba_unmultiplied(16, 16, 18, 165)
+fn glass_base() -> Color32 {
+    Color32::from_rgba_unmultiplied(16, 16, 18, 184) // rgba(16,16,18,0.72)
 }
-fn bg_card() -> Color32 {
-    Color32::from_rgba_unmultiplied(255, 255, 255, 10)
+fn card_bg() -> Color32 {
+    Color32::from_rgba_unmultiplied(255, 255, 255, 11) // rgba(255,255,255,0.045)
 }
-fn bg_rail() -> Color32 {
-    Color32::from_rgba_unmultiplied(12, 12, 14, 150)
+fn card_hover() -> Color32 {
+    Color32::from_rgba_unmultiplied(255, 255, 255, 20) // rgba(255,255,255,0.08)
 }
-fn border_subtle() -> Color32 {
-    Color32::from_rgba_unmultiplied(255, 255, 255, 20)
+fn divider() -> Color32 {
+    Color32::from_rgba_unmultiplied(255, 255, 255, 18) // rgba(255,255,255,0.07)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,42 +62,34 @@ impl ToolTab {
 
     fn tooltip(self) -> &'static str {
         match self {
-            Self::Translate => "Translator (100+ languages)",
-            Self::Calc => "Offline Calculator (meval)",
-            Self::Time => "Time Converter (chrono-tz)",
-            Self::Units => "Unit Converter (Data / CSS / Temp / Len / Wt)",
-            Self::Scratchpad => "Scratchpad (auto-saved note)",
-            Self::Clipboard => "Clipboard Pins & History",
-            Self::TextUtils => "Text Utils (case, JSON, Base64, URL)",
-            Self::Extras => "Color Picker & Focus Timer",
-        }
-    }
-
-    fn title(self) -> &'static str {
-        match self {
             Self::Translate => "Translator",
             Self::Calc => "Calculator",
-            Self::Time => "Time Converter",
-            Self::Units => "Unit Converter",
+            Self::Time => "Time",
+            Self::Units => "Units",
             Self::Scratchpad => "Scratchpad",
-            Self::Clipboard => "Clipboard Pins",
+            Self::Clipboard => "Clipboard",
             Self::TextUtils => "Text Utils",
             Self::Extras => "Picker & Timer",
         }
     }
+
+    fn title(self) -> &'static str {
+        self.tooltip()
+    }
 }
 
-/// Decodes the embedded watermark-free GemDex 4-pointed star PNG into an `egui::TextureHandle`.
 fn load_logo_texture(ctx: &egui::Context) -> Option<egui::TextureHandle> {
     let bytes = include_bytes!("../../assets/gemdex-logo.png");
     let decoded = image::load_from_memory(bytes).ok()?;
-    let resized = decoded.resize(64, 64, image::imageops::FilterType::Triangle).to_rgba8();
+    let resized = decoded
+        .resize(64, 64, image::imageops::FilterType::Triangle)
+        .to_rgba8();
     let size = [resized.width() as usize, resized.height() as usize];
     let color_image = egui::ColorImage::from_rgba_unmultiplied(size, resized.as_raw());
     Some(ctx.load_texture("gemdex_logo", color_image, egui::TextureOptions::LINEAR))
 }
 
-/// Draws crisp 16×16 2D geometric vector icons (`1.5_f32` stroke) with `egui::Painter`.
+/// Draws crisp 16×16 2D geometric vector icons (`1.5_f32` stroke).
 fn draw_tab_icon(painter: &egui::Painter, rect: Rect, tab: ToolTab, color: Color32) {
     let c = rect.center();
     let s = Stroke::new(1.5_f32, color);
@@ -100,126 +97,102 @@ fn draw_tab_icon(painter: &egui::Painter, rect: Rect, tab: ToolTab, color: Color
 
     match tab {
         ToolTab::Translate => {
-            let r = 7.0_f32;
+            let r = 6.8_f32;
             painter.circle_stroke(c, r, s);
             painter.line_segment([Pos2::new(c.x - r, c.y), Pos2::new(c.x + r, c.y)], thin);
-            painter.line_segment([Pos2::new(c.x, c.y - r), Pos2::new(c.x, c.y + r)], thin);
             let pts_l = [
                 Pos2::new(c.x, c.y - r),
-                Pos2::new(c.x - 3.6_f32, c.y - 3.0_f32),
-                Pos2::new(c.x - 3.6_f32, c.y + 3.0_f32),
+                Pos2::new(c.x - 3.3_f32, c.y - 2.6_f32),
+                Pos2::new(c.x - 3.3_f32, c.y + 2.6_f32),
                 Pos2::new(c.x, c.y + r),
             ];
             let pts_r = [
                 Pos2::new(c.x, c.y - r),
-                Pos2::new(c.x + 3.6_f32, c.y - 3.0_f32),
-                Pos2::new(c.x + 3.6_f32, c.y + 3.0_f32),
+                Pos2::new(c.x + 3.3_f32, c.y - 2.6_f32),
+                Pos2::new(c.x + 3.3_f32, c.y + 2.6_f32),
                 Pos2::new(c.x, c.y + r),
             ];
             painter.add(egui::Shape::line(pts_l.to_vec(), thin));
             painter.add(egui::Shape::line(pts_r.to_vec(), thin));
         }
         ToolTab::Calc => {
-            let box_r = Rect::from_center_size(c, Vec2::splat(14.0_f32));
+            let box_r = Rect::from_center_size(c, Vec2::splat(13.5_f32));
             painter.rect_stroke(box_r, Rounding::same(2.5_f32), s);
             painter.line_segment([Pos2::new(c.x, box_r.top()), Pos2::new(c.x, box_r.bottom())], thin);
             painter.line_segment([Pos2::new(box_r.left(), c.y), Pos2::new(box_r.right(), c.y)], thin);
-            let q1 = Pos2::new(c.x - 3.5_f32, c.y - 3.5_f32);
-            painter.line_segment([Pos2::new(q1.x - 1.8_f32, q1.y), Pos2::new(q1.x + 1.8_f32, q1.y)], thin);
-            painter.line_segment([Pos2::new(q1.x, q1.y - 1.8_f32), Pos2::new(q1.x, q1.y + 1.8_f32)], thin);
-            let q2 = Pos2::new(c.x + 3.5_f32, c.y - 3.5_f32);
-            painter.line_segment([Pos2::new(q2.x - 1.8_f32, q2.y), Pos2::new(q2.x + 1.8_f32, q2.y)], thin);
-            let q3 = Pos2::new(c.x - 3.5_f32, c.y + 3.5_f32);
-            painter.line_segment(
-                [Pos2::new(q3.x - 1.5_f32, q3.y - 1.5_f32), Pos2::new(q3.x + 1.5_f32, q3.y + 1.5_f32)],
-                thin,
-            );
-            painter.line_segment(
-                [Pos2::new(q3.x + 1.5_f32, q3.y - 1.5_f32), Pos2::new(q3.x - 1.5_f32, q3.y + 1.5_f32)],
-                thin,
-            );
-            let q4 = Pos2::new(c.x + 3.5_f32, c.y + 3.5_f32);
-            painter.line_segment(
-                [Pos2::new(q4.x - 1.8_f32, q4.y - 1.0_f32), Pos2::new(q4.x + 1.8_f32, q4.y - 1.0_f32)],
-                thin,
-            );
-            painter.line_segment(
-                [Pos2::new(q4.x - 1.8_f32, q4.y + 1.0_f32), Pos2::new(q4.x + 1.8_f32, q4.y + 1.0_f32)],
-                thin,
-            );
+            let q1 = Pos2::new(c.x - 3.4_f32, c.y - 3.4_f32);
+            painter.line_segment([Pos2::new(q1.x - 1.6_f32, q1.y), Pos2::new(q1.x + 1.6_f32, q1.y)], thin);
+            painter.line_segment([Pos2::new(q1.x, q1.y - 1.6_f32), Pos2::new(q1.x, q1.y + 1.6_f32)], thin);
+            let q2 = Pos2::new(c.x + 3.4_f32, c.y - 3.4_f32);
+            painter.line_segment([Pos2::new(q2.x - 1.6_f32, q2.y), Pos2::new(q2.x + 1.6_f32, q2.y)], thin);
+            let q3 = Pos2::new(c.x - 3.4_f32, c.y + 3.4_f32);
+            painter.line_segment([Pos2::new(q3.x - 1.4_f32, q3.y - 1.4_f32), Pos2::new(q3.x + 1.4_f32, q3.y + 1.4_f32)], thin);
+            painter.line_segment([Pos2::new(q3.x + 1.4_f32, q3.y - 1.4_f32), Pos2::new(q3.x - 1.4_f32, q3.y + 1.4_f32)], thin);
+            let q4 = Pos2::new(c.x + 3.4_f32, c.y + 3.4_f32);
+            painter.line_segment([Pos2::new(q4.x - 1.6_f32, q4.y - 0.9_f32), Pos2::new(q4.x + 1.6_f32, q4.y - 0.9_f32)], thin);
+            painter.line_segment([Pos2::new(q4.x - 1.6_f32, q4.y + 0.9_f32), Pos2::new(q4.x + 1.6_f32, q4.y + 0.9_f32)], thin);
         }
         ToolTab::Time => {
-            painter.circle_stroke(c, 7.0_f32, s);
-            painter.line_segment([c, Pos2::new(c.x, c.y - 4.5_f32)], s);
-            painter.line_segment([c, Pos2::new(c.x + 3.5_f32, c.y + 1.6_f32)], s);
+            painter.circle_stroke(c, 6.8_f32, s);
+            painter.line_segment([c, Pos2::new(c.x, c.y - 4.2_f32)], s);
+            painter.line_segment([c, Pos2::new(c.x + 3.3_f32, c.y + 1.5_f32)], s);
             painter.circle_filled(c, 1.0_f32, color);
         }
         ToolTab::Units => {
             let y1 = c.y - 3.0_f32;
-            painter.line_segment([Pos2::new(c.x - 6.0_f32, y1), Pos2::new(c.x + 6.0_f32, y1)], s);
-            painter.line_segment([Pos2::new(c.x + 3.0_f32, y1 - 2.8_f32), Pos2::new(c.x + 6.0_f32, y1)], s);
-            painter.line_segment([Pos2::new(c.x + 3.0_f32, y1 + 2.8_f32), Pos2::new(c.x + 6.0_f32, y1)], s);
+            painter.line_segment([Pos2::new(c.x - 5.8_f32, y1), Pos2::new(c.x + 5.8_f32, y1)], s);
+            painter.line_segment([Pos2::new(c.x + 3.0_f32, y1 - 2.6_f32), Pos2::new(c.x + 5.8_f32, y1)], s);
+            painter.line_segment([Pos2::new(c.x + 3.0_f32, y1 + 2.6_f32), Pos2::new(c.x + 5.8_f32, y1)], s);
             let y2 = c.y + 3.0_f32;
-            painter.line_segment([Pos2::new(c.x - 6.0_f32, y2), Pos2::new(c.x + 6.0_f32, y2)], s);
-            painter.line_segment([Pos2::new(c.x - 3.0_f32, y2 - 2.8_f32), Pos2::new(c.x - 6.0_f32, y2)], s);
-            painter.line_segment([Pos2::new(c.x - 3.0_f32, y2 + 2.8_f32), Pos2::new(c.x - 6.0_f32, y2)], s);
+            painter.line_segment([Pos2::new(c.x - 5.8_f32, y2), Pos2::new(c.x + 5.8_f32, y2)], s);
+            painter.line_segment([Pos2::new(c.x - 3.0_f32, y2 - 2.6_f32), Pos2::new(c.x - 5.8_f32, y2)], s);
+            painter.line_segment([Pos2::new(c.x - 3.0_f32, y2 + 2.6_f32), Pos2::new(c.x - 5.8_f32, y2)], s);
         }
         ToolTab::Scratchpad => {
-            let page = Rect::from_center_size(c, Vec2::new(12.0_f32, 14.0_f32));
+            let page = Rect::from_center_size(c, Vec2::new(11.6_f32, 13.6_f32));
             painter.rect_stroke(page, Rounding::same(2.0_f32), s);
             for dy in [-3.0_f32, 0.0_f32, 3.0_f32] {
                 painter.line_segment(
                     [
-                        Pos2::new(page.left() + 2.6_f32, c.y + dy),
-                        Pos2::new(page.right() - 2.6_f32, c.y + dy),
+                        Pos2::new(page.left() + 2.5_f32, c.y + dy),
+                        Pos2::new(page.right() - 2.5_f32, c.y + dy),
                     ],
                     thin,
                 );
             }
         }
         ToolTab::Clipboard => {
-            let board = Rect::from_center_size(Pos2::new(c.x, c.y + 1.0_f32), Vec2::new(12.0_f32, 13.0_f32));
+            let board = Rect::from_center_size(Pos2::new(c.x, c.y + 1.0_f32), Vec2::new(11.6_f32, 12.6_f32));
             painter.rect_stroke(board, Rounding::same(2.0_f32), s);
-            let clip = Rect::from_center_size(Pos2::new(c.x, board.top()), Vec2::new(6.0_f32, 3.4_f32));
-            painter.rect_filled(clip, Rounding::same(1.0_f32), Color32::from_rgb(18, 18, 20));
+            let clip = Rect::from_center_size(Pos2::new(c.x, board.top()), Vec2::new(5.6_f32, 3.2_f32));
+            painter.rect_filled(clip, Rounding::same(1.0_f32), Color32::from_rgb(16, 16, 18));
             painter.rect_stroke(clip, Rounding::same(1.0_f32), s);
-            painter.line_segment(
-                [Pos2::new(c.x - 3.0_f32, c.y + 1.0_f32), Pos2::new(c.x + 3.0_f32, c.y + 1.0_f32)],
-                thin,
-            );
-            painter.line_segment(
-                [Pos2::new(c.x - 3.0_f32, c.y + 4.0_f32), Pos2::new(c.x + 1.5_f32, c.y + 4.0_f32)],
-                thin,
-            );
+            painter.line_segment([Pos2::new(c.x - 2.8_f32, c.y + 1.2_f32), Pos2::new(c.x + 2.8_f32, c.y + 1.2_f32)], thin);
+            painter.line_segment([Pos2::new(c.x - 2.8_f32, c.y + 4.0_f32), Pos2::new(c.x + 1.4_f32, c.y + 4.0_f32)], thin);
         }
         ToolTab::TextUtils => {
-            let top_y = c.y - 5.5_f32;
-            painter.line_segment([Pos2::new(c.x - 5.5_f32, top_y), Pos2::new(c.x + 1.5_f32, top_y)], s);
-            painter.line_segment([Pos2::new(c.x - 2.0_f32, top_y), Pos2::new(c.x - 2.0_f32, c.y + 5.5_f32)], s);
-            painter.line_segment([Pos2::new(c.x - 4.0_f32, c.y + 5.5_f32), Pos2::new(c.x, c.y + 5.5_f32)], thin);
-            painter.line_segment([Pos2::new(c.x + 2.5_f32, c.y - 1.5_f32), Pos2::new(c.x + 6.5_f32, c.y - 1.5_f32)], thin);
-            painter.line_segment([Pos2::new(c.x + 2.5_f32, c.y + 1.8_f32), Pos2::new(c.x + 6.5_f32, c.y + 1.8_f32)], thin);
-            painter.line_segment([Pos2::new(c.x + 2.5_f32, c.y + 5.0_f32), Pos2::new(c.x + 5.0_f32, c.y + 5.0_f32)], thin);
+            let top_y = c.y - 5.2_f32;
+            painter.line_segment([Pos2::new(c.x - 5.2_f32, top_y), Pos2::new(c.x + 1.4_f32, top_y)], s);
+            painter.line_segment([Pos2::new(c.x - 1.9_f32, top_y), Pos2::new(c.x - 1.9_f32, c.y + 5.2_f32)], s);
+            painter.line_segment([Pos2::new(c.x - 3.8_f32, c.y + 5.2_f32), Pos2::new(c.x, c.y + 5.2_f32)], thin);
+            painter.line_segment([Pos2::new(c.x + 2.5_f32, c.y - 1.4_f32), Pos2::new(c.x + 6.2_f32, c.y - 1.4_f32)], thin);
+            painter.line_segment([Pos2::new(c.x + 2.5_f32, c.y + 1.8_f32), Pos2::new(c.x + 6.2_f32, c.y + 1.8_f32)], thin);
+            painter.line_segment([Pos2::new(c.x + 2.5_f32, c.y + 5.0_f32), Pos2::new(c.x + 4.8_f32, c.y + 5.0_f32)], thin);
         }
         ToolTab::Extras => {
-            let tip = Pos2::new(c.x - 5.5_f32, c.y + 5.5_f32);
-            let neck = Pos2::new(c.x + 1.5_f32, c.y - 1.5_f32);
-            let bulb = Pos2::new(c.x + 4.8_f32, c.y - 4.8_f32);
+            let tip = Pos2::new(c.x - 5.2_f32, c.y + 5.2_f32);
+            let neck = Pos2::new(c.x + 1.4_f32, c.y - 1.4_f32);
+            let bulb = Pos2::new(c.x + 4.5_f32, c.y - 4.5_f32);
             painter.line_segment([Pos2::new(tip.x, tip.y - 2.0_f32), Pos2::new(neck.x - 1.4_f32, neck.y - 1.4_f32)], thin);
             painter.line_segment([Pos2::new(tip.x + 2.0_f32, tip.y), Pos2::new(neck.x + 1.4_f32, neck.y + 1.4_f32)], thin);
             painter.line_segment([tip, Pos2::new(tip.x, tip.y - 2.0_f32)], thin);
             painter.line_segment([tip, Pos2::new(tip.x + 2.0_f32, tip.y)], thin);
-            painter.line_segment(
-                [Pos2::new(neck.x - 3.2_f32, neck.y - 3.2_f32), Pos2::new(neck.x + 3.2_f32, neck.y + 3.2_f32)],
-                s,
-            );
-            painter.circle_stroke(bulb, 2.8_f32, s);
+            painter.line_segment([Pos2::new(neck.x - 3.0_f32, neck.y - 3.0_f32), Pos2::new(neck.x + 3.0_f32, neck.y + 3.0_f32)], s);
+            painter.circle_stroke(bulb, 2.6_f32, s);
         }
     }
 }
 
-/// Real Acrylic-blur slide-out drawer with ease-out cubic animation (~180ms),
-/// embedded 4-pointed star logo, crisp vector tab rail, and 100+ searchable languages.
 pub struct DrawerPanel {
     pub open: bool,
     pub progress: f32,
@@ -232,6 +205,7 @@ pub struct DrawerPanel {
     calc_input: String,
     calc_output: String,
     calc_error: Option<String>,
+    calc_history: Vec<(String, String)>,
     time_input: String,
     unit_category: UnitCategory,
     unit_from: String,
@@ -259,6 +233,10 @@ impl DrawerPanel {
             calc_input: "(128 * 4) + 32".to_string(),
             calc_output: "544".to_string(),
             calc_error: None,
+            calc_history: vec![
+                ("(128 * 4) + 32".to_string(), "544".to_string()),
+                ("1920 / 16".to_string(), "120".to_string()),
+            ],
             time_input: String::new(),
             unit_category: UnitCategory::Css,
             unit_from: "px".to_string(),
@@ -286,7 +264,6 @@ impl DrawerPanel {
         (self.open && self.progress < 1.0_f32) || (!self.open && self.progress > 0.0_f32)
     }
 
-    /// Ease-out cubic curve: `1 - (1 - t)^3`.
     pub fn ease_out_cubic(t: f32) -> f32 {
         let inv = 1.0_f32 - t.clamp(0.0_f32, 1.0_f32);
         1.0_f32 - inv * inv * inv
@@ -296,8 +273,6 @@ impl DrawerPanel {
         Self::ease_out_cubic(self.progress)
     }
 
-    /// Advances background tasks, timers, translator thread, scratchpad autosave, and animation.
-    /// Returns `true` on the frame an open/close animation just finished (so DWM vibrancy can refresh).
     pub fn tick(&mut self, ctx: &egui::Context) -> bool {
         if self.timer.tick() {
             ctx.request_repaint_after(Duration::from_millis(250));
@@ -369,52 +344,62 @@ impl DrawerPanel {
         self.copied_toast = Some((format!("Copied {label}"), Instant::now()));
     }
 
-    fn copy_button(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, text: &str, label: &str) {
-        let btn = egui::Button::new(
-            RichText::new("Copy")
-                .monospace()
-                .size(11.0_f32)
-                .color(TEXT_PRIMARY),
-        )
-        .fill(bg_card())
-        .stroke(Stroke::new(1.0_f32, border_subtle()))
-        .rounding(Rounding::same(4.0_f32));
+    fn subtle_copy_btn(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, text: &str, label: &str) {
+        let btn = egui::Button::new(RichText::new("Copy").size(11.0_f32).color(TEXT_SECONDARY))
+            .fill(card_bg())
+            .stroke(Stroke::NONE)
+            .min_size(Vec2::new(46.0_f32, 26.0_f32))
+            .rounding(Rounding::same(4.0_f32));
         if ui.add(btn).clicked() {
             self.copy_with_history(ctx, text, label);
         }
     }
 
-    fn panel_rect(edge: DockEdge, viewport: Rect) -> Option<Rect> {
+    fn primary_btn(ui: &mut egui::Ui, label: &str) -> egui::Response {
+        let btn = egui::Button::new(
+            RichText::new(label)
+                .size(11.5_f32)
+                .strong()
+                .color(Color32::WHITE),
+        )
+        .fill(ACCENT)
+        .stroke(Stroke::NONE)
+        .min_size(Vec2::new(44.0_f32, 26.0_f32))
+        .rounding(Rounding::same(4.0_f32));
+        ui.add(btn)
+    }
+
+    fn draw_divider(ui: &mut egui::Ui) {
+        let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.0_f32), egui::Sense::hover());
+        ui.painter().rect_filled(r, Rounding::ZERO, divider());
+    }
+
+    fn panel_rect(edge: DockEdge, viewport: Rect, eased: f32) -> Option<Rect> {
+        let strip = active_strip_thickness(eased);
         let rect = match edge {
-            DockEdge::Right => Rect::from_min_max(
-                Pos2::new(HANDLE_THICKNESS, 0.0_f32),
-                viewport.max,
-            ),
+            DockEdge::Right => Rect::from_min_max(Pos2::new(strip, 0.0_f32), viewport.max),
             DockEdge::Left => Rect::from_min_max(
                 viewport.min,
-                Pos2::new((viewport.width() - HANDLE_THICKNESS).max(0.0_f32), viewport.max.y),
+                Pos2::new((viewport.width() - strip).max(0.0_f32), viewport.max.y),
             ),
             DockEdge::Top => Rect::from_min_max(
                 viewport.min,
-                Pos2::new(viewport.max.x, (viewport.height() - HANDLE_THICKNESS).max(0.0_f32)),
+                Pos2::new(viewport.max.x, (viewport.height() - strip).max(0.0_f32)),
             ),
-            DockEdge::Bottom => Rect::from_min_max(
-                Pos2::new(0.0_f32, HANDLE_THICKNESS),
-                viewport.max,
-            ),
+            DockEdge::Bottom => Rect::from_min_max(Pos2::new(0.0_f32, strip), viewport.max),
         };
-        if rect.width() > 36.0_f32 && rect.height() > 36.0_f32 {
+        if rect.width() > 48.0_f32 && rect.height() > 64.0_f32 {
             Some(rect)
         } else {
             None
         }
     }
 
-    pub fn show(&mut self, ctx: &egui::Context, config: &GemDexConfig) {
-        if self.progress <= 0.0_f32 {
+    pub fn show(&mut self, ctx: &egui::Context, config: &GemDexConfig, eased: f32) {
+        if self.progress <= 0.02_f32 {
             return;
         }
-        let Some(rect) = Self::panel_rect(config.edge, ctx.screen_rect()) else {
+        let Some(rect) = Self::panel_rect(config.edge, ctx.screen_rect(), eased) else {
             return;
         };
 
@@ -423,67 +408,39 @@ impl DrawerPanel {
             self.logo_tex = load_logo_texture(ctx);
         }
 
-        let r = 6.0_f32;
-        let rounding = match config.edge {
-            DockEdge::Right => Rounding {
-                nw: r,
-                ne: 0.0_f32,
-                sw: r,
-                se: 0.0_f32,
-            },
-            DockEdge::Left => Rounding {
-                nw: 0.0_f32,
-                ne: r,
-                sw: 0.0_f32,
-                se: r,
-            },
-            DockEdge::Top => Rounding {
-                nw: 0.0_f32,
-                ne: 0.0_f32,
-                sw: r,
-                se: r,
-            },
-            DockEdge::Bottom => Rounding {
-                nw: r,
-                ne: r,
-                sw: 0.0_f32,
-                se: 0.0_f32,
-            },
-        };
-
         egui::Area::new(egui::Id::new("gemdex_drawer_area"))
             .order(egui::Order::Middle)
             .fixed_pos(rect.min)
             .show(ctx, |ui| {
                 ui.set_clip_rect(rect);
-                egui::Frame::none()
-                    .fill(bg_drawer())
-                    .stroke(Stroke::new(1.0_f32, border_subtle()))
-                    .inner_margin(egui::Margin::same(12.0_f32))
-                    .rounding(rounding)
-                    .show(ui, |ui| {
-                        let inner_w = (rect.width() - 24.0_f32).max(1.0_f32);
-                        let inner_h = (rect.height() - 24.0_f32).max(1.0_f32);
-                        ui.set_min_size(Vec2::new(inner_w, inner_h));
-                        ui.set_max_size(Vec2::new(inner_w, inner_h));
 
-                        // Thin razor-red Focus Timer progress bar along the top edge.
-                        let progress = self.timer.progress();
-                        if self.timer.running || progress > 0.0_f32 {
-                            let (bar_rect, _) = ui.allocate_exact_size(
-                                Vec2::new(ui.available_width(), 2.5_f32),
-                                egui::Sense::hover(),
-                            );
-                            ui.painter().rect_filled(bar_rect, Rounding::ZERO, border_subtle());
-                            let mut fill_rect = bar_rect;
-                            fill_rect.set_width(bar_rect.width() * progress);
-                            ui.painter().rect_filled(fill_rect, Rounding::ZERO, ACCENT);
-                            ui.add_space(6.0_f32);
-                        }
+                // Base translucent glass surface over DWM Acrylic
+                ui.painter().rect_filled(rect, Rounding::ZERO, glass_base());
 
-                        // Header row: Embedded 18×18 4-pointed star logo + active tool title + toast/timer
+                // Optional 2px razor-red timer bar along the very top edge
+                let timer_progress = self.timer.progress();
+                let top_bar_h = if self.timer.running || timer_progress > 0.0_f32 {
+                    let bar_bg = Rect::from_min_size(rect.min, Vec2::new(rect.width(), 2.0_f32));
+                    ui.painter().rect_filled(bar_bg, Rounding::ZERO, divider());
+                    let bar_fg = Rect::from_min_size(
+                        rect.min,
+                        Vec2::new(rect.width() * timer_progress, 2.0_f32),
+                    );
+                    ui.painter().rect_filled(bar_fg, Rounding::ZERO, ACCENT);
+                    2.0_f32
+                } else {
+                    0.0_f32
+                };
+
+                // 1. Header (42px)
+                let header_rect = Rect::from_min_size(
+                    Pos2::new(rect.left(), rect.top() + top_bar_h),
+                    Vec2::new(rect.width(), 42.0_f32),
+                );
+                ui.allocate_new_ui(egui::UiBuilder::new().max_rect(header_rect.shrink2(Vec2::new(14.0_f32, 0.0_f32))), |ui| {
+                    ui.centered_and_justified(|ui| {
                         ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 7.0_f32;
+                            ui.spacing_mut().item_spacing.x = 8.0_f32;
                             if let Some(tex) = &self.logo_tex {
                                 ui.add(
                                     egui::Image::new(tex)
@@ -492,93 +449,114 @@ impl DrawerPanel {
                             }
                             ui.label(
                                 RichText::new(self.active_tab.title())
-                                    .color(TEXT_PRIMARY)
+                                    .size(13.5_f32)
                                     .strong()
-                                    .size(14.0_f32),
+                                    .color(TEXT_PRIMARY),
                             );
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                let close_btn = egui::Button::new(
+                                    RichText::new("×").size(16.0_f32).color(TEXT_SECONDARY),
+                                )
+                                .fill(Color32::TRANSPARENT)
+                                .stroke(Stroke::NONE)
+                                .min_size(Vec2::new(24.0_f32, 24.0_f32))
+                                .rounding(Rounding::same(4.0_f32));
+                                if ui.add(close_btn).on_hover_text("Close drawer").clicked() {
+                                    self.open = false;
+                                }
                                 if let Some((msg, _)) = &self.copied_toast {
                                     ui.label(
-                                        RichText::new(msg)
-                                            .monospace()
-                                            .size(10.0_f32)
-                                            .color(ACCENT_LIGHT),
+                                        RichText::new(msg).size(10.5_f32).color(ACCENT_HOVER),
                                     );
                                 } else if self.timer.running {
                                     ui.label(
                                         RichText::new(self.timer.formatted())
                                             .monospace()
-                                            .size(10.5_f32)
-                                            .color(ACCENT_LIGHT),
-                                    );
-                                } else {
-                                    ui.label(
-                                        RichText::new("GemDex")
-                                            .monospace()
-                                            .size(10.0_f32)
-                                            .color(TEXT_MUTED),
+                                            .size(11.0_f32)
+                                            .color(ACCENT_HOVER),
                                     );
                                 }
                             });
                         });
+                    });
+                });
 
-                        ui.add_space(8.0_f32);
+                // Header bottom 1px divider
+                ui.painter().rect_filled(
+                    Rect::from_min_size(
+                        Pos2::new(rect.left(), header_rect.bottom()),
+                        Vec2::new(rect.width(), 1.0_f32),
+                    ),
+                    Rounding::ZERO,
+                    divider(),
+                );
 
-                        // Crisp 2D vector icon tab rail
-                        egui::Frame::none()
-                            .fill(bg_rail())
-                            .stroke(Stroke::new(1.0_f32, border_subtle()))
-                            .inner_margin(egui::Margin::symmetric(3.0_f32, 3.0_f32))
-                            .rounding(Rounding::same(4.0_f32))
-                            .show(ui, |ui| {
-                                ui.horizontal(|ui| {
-                                    ui.spacing_mut().item_spacing = Vec2::new(2.0_f32, 0.0_f32);
-                                    let btn_size = Vec2::new(
-                                        ((ui.available_width() - 14.0_f32) / ToolTab::ALL.len() as f32)
-                                            .clamp(30.0_f32, 39.0_f32),
-                                        34.0_f32,
-                                    );
-                                    for &tab in ToolTab::ALL {
-                                        let active = self.active_tab == tab;
-                                        let (btn_rect, resp) =
-                                            ui.allocate_exact_size(btn_size, egui::Sense::click());
-                                        let hovered = resp.hovered();
-                                        let fill = if active {
-                                            Color32::from_rgba_unmultiplied(255, 31, 31, 38)
-                                        } else if hovered {
-                                            Color32::from_rgba_unmultiplied(255, 255, 255, 14)
-                                        } else {
-                                            Color32::TRANSPARENT
-                                        };
-                                        let icon_col = if active {
-                                            ACCENT_LIGHT
-                                        } else if hovered {
-                                            TEXT_PRIMARY
-                                        } else {
-                                            TEXT_MUTED
-                                        };
-                                        ui.painter().rect_filled(btn_rect, Rounding::same(3.0_f32), fill);
-                                        if active {
-                                            // Crisp bottom accent indicator bar
-                                            let bar = Rect::from_min_max(
-                                                Pos2::new(btn_rect.left() + 6.0_f32, btn_rect.bottom() - 2.0_f32),
-                                                Pos2::new(btn_rect.right() - 6.0_f32, btn_rect.bottom()),
-                                            );
-                                            ui.painter().rect_filled(bar, Rounding::same(1.0_f32), ACCENT);
-                                        }
-                                        let icon_rect =
-                                            Rect::from_center_size(btn_rect.center(), Vec2::splat(16.0_f32));
-                                        draw_tab_icon(ui.painter(), icon_rect, tab, icon_col);
-                                        if resp.on_hover_text(tab.tooltip()).clicked() {
-                                            self.active_tab = tab;
-                                        }
-                                    }
-                                });
-                            });
+                // 3. Bottom Icon Dock (44px)
+                let dock_h = 44.0_f32;
+                let dock_rect = Rect::from_min_max(
+                    Pos2::new(rect.left(), rect.bottom() - dock_h),
+                    rect.max,
+                );
+                ui.painter().rect_filled(
+                    Rect::from_min_size(dock_rect.min, Vec2::new(rect.width(), 1.0_f32)),
+                    Rounding::ZERO,
+                    divider(),
+                );
 
-                        ui.add_space(10.0_f32);
+                ui.allocate_new_ui(egui::UiBuilder::new().max_rect(dock_rect.shrink2(Vec2::new(10.0_f32, 0.0_f32))), |ui| {
+                    ui.horizontal_centered(|ui| {
+                        ui.spacing_mut().item_spacing.x = 0.0_f32;
+                        let slot_w = (ui.available_width() / ToolTab::ALL.len() as f32).max(32.0_f32);
+                        for &tab in ToolTab::ALL {
+                            let active = self.active_tab == tab;
+                            let (btn_rect, resp) = ui.allocate_exact_size(
+                                Vec2::new(slot_w, 34.0_f32),
+                                egui::Sense::click(),
+                            );
+                            let hovered = resp.hovered();
+                            if hovered && !active {
+                                ui.painter().rect_filled(
+                                    btn_rect.shrink2(Vec2::new(3.0_f32, 2.0_f32)),
+                                    Rounding::same(5.0_f32),
+                                    Color32::from_rgba_unmultiplied(255, 255, 255, 15),
+                                );
+                            }
+                            let icon_col = if active {
+                                ACCENT_HOVER
+                            } else if hovered {
+                                TEXT_PRIMARY
+                            } else {
+                                TEXT_SECONDARY
+                            };
+                            let icon_rect = Rect::from_center_size(
+                                Pos2::new(btn_rect.center().x, btn_rect.center().y - 1.5_f32),
+                                Vec2::splat(16.0_f32),
+                            );
+                            draw_tab_icon(ui.painter(), icon_rect, tab, icon_col);
 
-                        // Scrollable active tool content
+                            if active {
+                                // Crisp 16x2px razor-red underline indicator directly beneath icon
+                                let ul = Rect::from_center_size(
+                                    Pos2::new(btn_rect.center().x, btn_rect.bottom() - 2.0_f32),
+                                    Vec2::new(16.0_f32, 2.0_f32),
+                                );
+                                ui.painter().rect_filled(ul, Rounding::same(1.0_f32), ACCENT);
+                            }
+
+                            if resp.on_hover_text(tab.tooltip()).clicked() {
+                                self.active_tab = tab;
+                            }
+                        }
+                    });
+                });
+
+                // 2. Flex Tool Content Area (14px side padding, 12px top/bottom)
+                let content_rect = Rect::from_min_max(
+                    Pos2::new(rect.left() + 14.0_f32, header_rect.bottom() + 12.0_f32),
+                    Pos2::new(rect.right() - 14.0_f32, dock_rect.top() - 10.0_f32),
+                );
+                if content_rect.height() > 20.0_f32 {
+                    ui.allocate_new_ui(egui::UiBuilder::new().max_rect(content_rect), |ui| {
                         egui::ScrollArea::vertical()
                             .auto_shrink([false, false])
                             .show(ui, |ui| match self.active_tab {
@@ -592,44 +570,8 @@ impl DrawerPanel {
                                 ToolTab::Extras => self.render_extras(ui, ctx),
                             });
                     });
+                }
             });
-    }
-
-    /// Sleek dark translucent output card (`rgba(255,255,255,0.04)`) with subtle 1px border
-    /// and a crisp 2px razor-red left accent bar only when a result is ready.
-    fn output_box(ui: &mut egui::Ui, text: &str, is_error: bool, has_result: bool) {
-        let frame_resp = egui::Frame::none()
-            .fill(bg_card())
-            .stroke(Stroke::new(1.0_f32, border_subtle()))
-            .inner_margin(egui::Margin {
-                left: if has_result && !is_error { 12.0_f32 } else { 10.0_f32 },
-                right: 10.0_f32,
-                top: 9.0_f32,
-                bottom: 9.0_f32,
-            })
-            .rounding(Rounding::same(4.0_f32))
-            .show(ui, |ui| {
-                ui.set_min_width(ui.available_width());
-                ui.label(
-                    RichText::new(text)
-                        .monospace()
-                        .size(12.0_f32)
-                        .color(if is_error || !has_result {
-                            TEXT_MUTED
-                        } else {
-                            TEXT_PRIMARY
-                        }),
-                );
-            });
-
-        if has_result && !is_error {
-            let r = frame_resp.response.rect;
-            let bar = Rect::from_min_max(
-                Pos2::new(r.left() + 1.0_f32, r.top() + 3.0_f32),
-                Pos2::new(r.left() + 3.0_f32, r.bottom() - 3.0_f32),
-            );
-            ui.painter().rect_filled(bar, Rounding::same(1.0_f32), ACCENT);
-        }
     }
 
     fn language_combo(
@@ -643,22 +585,26 @@ impl DrawerPanel {
         let current_label = translator::language_label(selected);
         egui::ComboBox::from_id_salt(id)
             .width(126.0_f32)
-            .height(220.0_f32)
+            .height(240.0_f32)
             .selected_text(
                 RichText::new(current_label)
-                    .size(11.0_f32)
+                    .size(12.0_f32)
                     .color(TEXT_PRIMARY),
             )
             .show_ui(ui, |ui| {
+                // Ensure popup background is 100% opaque #18181B
+                ui.visuals_mut().window_fill = POPUP_OPAQUE;
                 ui.add(
                     egui::TextEdit::singleline(search)
                         .hint_text("Search language or ISO...")
-                        .desired_width(170.0_f32),
+                        .desired_width(180.0_f32),
                 );
-                ui.separator();
+                ui.add_space(4.0_f32);
+                Self::draw_divider(ui);
+                ui.add_space(4.0_f32);
                 let q = search.trim().to_lowercase();
                 egui::ScrollArea::vertical()
-                    .max_height(175.0_f32)
+                    .max_height(185.0_f32)
                     .show(ui, |ui| {
                         for (code, label) in translator::LANGUAGES {
                             if !include_auto && *code == "auto" {
@@ -681,6 +627,7 @@ impl DrawerPanel {
     }
 
     fn render_translator(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        // Row 1: Language Bar
         ui.horizontal(|ui| {
             if Self::language_combo(
                 ui,
@@ -692,21 +639,14 @@ impl DrawerPanel {
                 self.translator.mark_dirty();
             }
 
-            if ui
-                .add(
-                    egui::Button::new(
-                        RichText::new("⇄")
-                            .monospace()
-                            .size(12.0_f32)
-                            .color(TEXT_MUTED),
-                    )
-                    .fill(bg_card())
-                    .stroke(Stroke::new(1.0_f32, border_subtle()))
-                    .rounding(Rounding::same(4.0_f32)),
-                )
-                .on_hover_text("Swap languages")
-                .clicked()
-            {
+            let swap_btn = egui::Button::new(
+                RichText::new("⇄").size(13.0_f32).color(TEXT_SECONDARY),
+            )
+            .fill(card_bg())
+            .stroke(Stroke::NONE)
+            .min_size(Vec2::new(28.0_f32, 26.0_f32))
+            .rounding(Rounding::same(4.0_f32));
+            if ui.add(swap_btn).on_hover_text("Swap languages").clicked() {
                 self.translator.swap_languages();
             }
 
@@ -721,75 +661,94 @@ impl DrawerPanel {
             }
         });
 
-        ui.add_space(8.0_f32);
+        ui.add_space(10.0_f32);
+
+        // Row 2: 96px-tall borderless elevated input card
         let resp = ui.add(
             egui::TextEdit::multiline(&mut self.translator.input)
-                .hint_text("Type text (auto-translates in 400 ms)...")
-                .desired_rows(4)
-                .desired_width(f32::INFINITY)
-                .margin(egui::Margin::same(8.0_f32))
-                .font(egui::TextStyle::Monospace),
+                .hint_text("Type text (auto-translates in 400 ms)…")
+                .min_size(Vec2::new(ui.available_width(), 96.0_f32))
+                .margin(egui::Margin::same(10.0_f32))
+                .font(egui::FontId::proportional(13.0_f32)),
         );
         if resp.changed() {
             self.translator.mark_dirty();
         }
 
-        ui.add_space(8.0_f32);
-        if let Some(err) = self.translator.error.clone() {
-            Self::output_box(ui, &err, true, false);
-        } else if !self.translator.output.is_empty() {
-            Self::output_box(ui, &self.translator.output, false, true);
+        ui.add_space(10.0_f32);
+
+        // Row 3: 120px-tall output card with 2px #FF1F1F left bar & subtle Copy bottom-right
+        let has_output = !self.translator.output.is_empty() && self.translator.error.is_none();
+        let display_text = if let Some(err) = &self.translator.error {
+            err.clone()
+        } else if has_output {
+            self.translator.output.clone()
         } else if self.translator.loading {
-            Self::output_box(ui, "Translating...", false, false);
+            "Translating…".to_string()
         } else {
-            Self::output_box(ui, "Translation appears here", false, false);
+            "Translation appears here".to_string()
+        };
+
+        let out_frame = egui::Frame::none()
+            .fill(card_bg())
+            .stroke(Stroke::NONE)
+            .inner_margin(egui::Margin {
+                left: if has_output { 14.0_f32 } else { 10.0_f32 },
+                right: 10.0_f32,
+                top: 10.0_f32,
+                bottom: 8.0_f32,
+            })
+            .rounding(Rounding::same(6.0_f32))
+            .show(ui, |ui| {
+                ui.set_min_size(Vec2::new(ui.available_width(), 102.0_f32));
+                ui.vertical(|ui| {
+                    ui.label(
+                        RichText::new(&display_text)
+                            .size(13.0_f32)
+                            .color(if has_output { TEXT_PRIMARY } else { TEXT_MUTED }),
+                    );
+                    ui.add_space(ui.available_height().max(8.0_f32) - 26.0_f32);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let out_copy = self.translator.output.clone();
+                        self.subtle_copy_btn(ui, ctx, &out_copy, "translation");
+                    });
+                });
+            });
+
+        if has_output {
+            let r = out_frame.response.rect;
+            let bar = Rect::from_min_max(
+                Pos2::new(r.left(), r.top() + 6.0_f32),
+                Pos2::new(r.left() + 2.0_f32, r.bottom() - 6.0_f32),
+            );
+            ui.painter().rect_filled(bar, Rounding::same(1.0_f32), ACCENT);
         }
 
-        ui.add_space(8.0_f32);
+        ui.add_space(10.0_f32);
+
+        // Row 4: Footer status + Go button
         ui.horizontal(|ui| {
-            let out_copy = self.translator.output.clone();
-            self.copy_button(ui, ctx, &out_copy, "translation");
-            if ui
-                .add(
-                    egui::Button::new(
-                        RichText::new(if self.translator.loading { "..." } else { "Go" })
-                            .monospace()
-                            .size(11.0_f32)
-                            .color(Color32::WHITE),
-                    )
-                    .fill(ACCENT)
-                    .stroke(Stroke::NONE)
-                    .rounding(Rounding::same(4.0_f32)),
-                )
-                .clicked()
-            {
-                self.translator.trigger_now();
-            }
+            let status = if self.translator.loading {
+                "Translating…".to_string()
+            } else {
+                format!("{} languages · auto", translator::LANGUAGES.len() - 1)
+            };
+            ui.label(RichText::new(status).size(11.0_f32).color(TEXT_MUTED));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(
-                    RichText::new(format!("{} langs", translator::LANGUAGES.len() - 1))
-                        .monospace()
-                        .size(9.5_f32)
-                        .color(TEXT_MUTED),
-                );
+                if Self::primary_btn(ui, "Go").clicked() {
+                    self.translator.trigger_now();
+                }
             });
         });
     }
 
     fn render_calculator(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        ui.label(
-            RichText::new("EXPRESSION")
-                .monospace()
-                .size(10.0_f32)
-                .color(TEXT_MUTED),
-        );
-        ui.add_space(4.0_f32);
         let resp = ui.add(
             egui::TextEdit::singleline(&mut self.calc_input)
                 .hint_text("e.g. (128 * 4) + sqrt(81)")
-                .desired_width(f32::INFINITY)
-                .margin(egui::Margin::same(8.0_f32))
-                .font(egui::TextStyle::Monospace),
+                .min_size(Vec2::new(ui.available_width(), 44.0_f32))
+                .margin(egui::Margin::symmetric(12.0_f32, 10.0_f32))
+                .font(egui::FontId::monospace(16.0_f32)),
         );
         if resp.changed() {
             match calculator::eval(&self.calc_input) {
@@ -802,223 +761,285 @@ impl DrawerPanel {
                 }
             }
         }
-
-        ui.add_space(8.0_f32);
-        if let Some(err) = self.calc_error.clone() {
-            Self::output_box(ui, &err, true, false);
-        } else {
-            Self::output_box(ui, &format!("= {}", self.calc_output), false, true);
+        if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+            if self.calc_error.is_none() && !self.calc_input.trim().is_empty() {
+                let entry = (self.calc_input.trim().to_string(), self.calc_output.clone());
+                self.calc_history.retain(|(e, _)| e != &entry.0);
+                self.calc_history.insert(0, entry);
+                self.calc_history.truncate(4);
+            }
         }
 
-        ui.add_space(8.0_f32);
-        let copy_val = self.calc_output.clone();
-        self.copy_button(ui, ctx, &copy_val, "result");
+        ui.add_space(10.0_f32);
+
+        // Live Result Hero Card
+        let has_err = self.calc_error.is_some();
+        let hero_frame = egui::Frame::none()
+            .fill(card_bg())
+            .stroke(Stroke::NONE)
+            .inner_margin(egui::Margin::same(14.0_f32))
+            .rounding(Rounding::same(6.0_f32))
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.vertical(|ui| {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if let Some(err) = &self.calc_error {
+                            ui.label(RichText::new(err).monospace().size(12.0_f32).color(ACCENT_HOVER));
+                        } else {
+                            ui.label(
+                                RichText::new(format!("= {}", self.calc_output))
+                                    .monospace()
+                                    .size(24.0_f32)
+                                    .strong()
+                                    .color(TEXT_PRIMARY),
+                            );
+                        }
+                    });
+                    ui.add_space(10.0_f32);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let copy_val = self.calc_output.clone();
+                        self.subtle_copy_btn(ui, ctx, &copy_val, "result");
+                    });
+                });
+            });
+
+        if !has_err {
+            let r = hero_frame.response.rect;
+            let bar = Rect::from_min_max(
+                Pos2::new(r.left(), r.top() + 8.0_f32),
+                Pos2::new(r.left() + 2.0_f32, r.bottom() - 8.0_f32),
+            );
+            ui.painter().rect_filled(bar, Rounding::same(1.0_f32), ACCENT);
+        }
+
+        ui.add_space(14.0_f32);
+        ui.label(RichText::new("RECENT").size(10.5_f32).color(TEXT_MUTED));
+        ui.add_space(6.0_f32);
+
+        for (expr, res) in self.calc_history.clone() {
+            let row_btn = egui::Button::new(
+                RichText::new(format!("{expr}   =   {res}"))
+                    .monospace()
+                    .size(11.0_f32)
+                    .color(TEXT_SECONDARY),
+            )
+            .fill(Color32::TRANSPARENT)
+            .stroke(Stroke::NONE)
+            .rounding(Rounding::same(4.0_f32));
+            if ui.add_sized(Vec2::new(ui.available_width(), 24.0_f32), row_btn).clicked() {
+                self.calc_input = expr;
+                self.calc_output = res;
+                self.calc_error = None;
+            }
+        }
     }
 
     fn render_time_converter(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         ui.horizontal(|ui| {
-            ui.label(
-                RichText::new("BASE (HH:MM)")
-                    .monospace()
-                    .size(10.0_f32)
-                    .color(TEXT_MUTED),
+            ui.add(
+                egui::TextEdit::singleline(&mut self.time_input)
+                    .hint_text("HH:MM (blank = now)")
+                    .desired_width(ui.available_width() - 56.0_f32)
+                    .margin(egui::Margin::symmetric(10.0_f32, 7.0_f32))
+                    .font(egui::FontId::monospace(13.0_f32)),
             );
-            if ui
-                .add(
-                    egui::Button::new(
-                        RichText::new("Now")
-                            .monospace()
-                            .size(10.0_f32)
-                            .color(TEXT_PRIMARY),
-                    )
-                    .fill(bg_card())
-                    .stroke(Stroke::new(1.0_f32, border_subtle()))
-                    .rounding(Rounding::same(4.0_f32)),
-                )
-                .clicked()
-            {
+            let now_btn = egui::Button::new(RichText::new("Now").size(11.0_f32).color(TEXT_PRIMARY))
+                .fill(card_bg())
+                .stroke(Stroke::NONE)
+                .min_size(Vec2::new(48.0_f32, 30.0_f32))
+                .rounding(Rounding::same(4.0_f32));
+            if ui.add(now_btn).clicked() {
                 self.time_input.clear();
             }
         });
 
-        ui.add_space(4.0_f32);
-        ui.add(
-            egui::TextEdit::singleline(&mut self.time_input)
-                .hint_text("Leave blank for current local time")
-                .desired_width(f32::INFINITY)
-                .margin(egui::Margin::same(8.0_f32))
-                .font(egui::TextStyle::Monospace),
-        );
+        ui.add_space(12.0_f32);
 
-        ui.add_space(8.0_f32);
         match time_converter::parse_base_time(&self.time_input) {
             Ok(base_utc) => {
-                let rows = time_converter::convert_all_presets(base_utc);
                 if self.time_input.trim().is_empty() {
                     ctx.request_repaint_after(Duration::from_secs(1));
                 }
-                for (label, formatted) in rows {
-                    egui::Frame::none()
-                        .fill(bg_card())
-                        .stroke(Stroke::new(1.0_f32, border_subtle()))
-                        .inner_margin(egui::Margin::symmetric(8.0_f32, 6.0_f32))
-                        .rounding(Rounding::same(4.0_f32))
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.label(
-                                    RichText::new(format!("{label:<4}"))
-                                        .monospace()
-                                        .strong()
-                                        .size(11.0_f32)
-                                        .color(if label == "IST" {
-                                            ACCENT_LIGHT
-                                        } else {
-                                            TEXT_MUTED
-                                        }),
+                let local_day = Local::now().date_naive().num_days_from_ce();
+                let presets = time_converter::PRESETS;
+                egui::Grid::new("time_preset_grid")
+                    .num_columns(2)
+                    .spacing(Vec2::new(8.0_f32, 8.0_f32))
+                    .show(ui, |ui| {
+                        let card_w = (ui.available_width() - 8.0_f32) * 0.5_f32;
+                        for (idx, (label, iana)) in presets.iter().enumerate() {
+                            let tz: Tz = iana.parse().unwrap_or(chrono_tz::UTC);
+                            let converted = base_utc.with_timezone(&tz);
+                            let time_str = converted.format("%H:%M").to_string();
+                            let day_diff = converted.date_naive().num_days_from_ce() - local_day;
+                            let delta = match day_diff {
+                                1 => Some("+1d"),
+                                -1 => Some("-1d"),
+                                _ => None,
+                            };
+
+                            let (cell_rect, resp) = ui.allocate_exact_size(
+                                Vec2::new(card_w, 66.0_f32),
+                                egui::Sense::click(),
+                            );
+                            let bg = if resp.hovered() { card_hover() } else { card_bg() };
+                            ui.painter().rect_filled(cell_rect, Rounding::same(6.0_f32), bg);
+
+                            let zone_pos = Pos2::new(cell_rect.left() + 12.0_f32, cell_rect.top() + 11.0_f32);
+                            ui.painter().text(
+                                zone_pos,
+                                egui::Align2::LEFT_TOP,
+                                *label,
+                                egui::FontId::proportional(11.0_f32),
+                                if *label == "IST" { ACCENT_HOVER } else { TEXT_SECONDARY },
+                            );
+
+                            if let Some(d) = delta {
+                                ui.painter().text(
+                                    Pos2::new(cell_rect.right() - 10.0_f32, cell_rect.top() + 11.0_f32),
+                                    egui::Align2::RIGHT_TOP,
+                                    d,
+                                    egui::FontId::monospace(10.0_f32),
+                                    TEXT_MUTED,
                                 );
-                                ui.label(
-                                    RichText::new(&formatted)
-                                        .monospace()
-                                        .size(11.0_f32)
-                                        .color(TEXT_PRIMARY),
-                                );
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    if ui
-                                        .add(
-                                            egui::Button::new(
-                                                RichText::new("Copy")
-                                                    .monospace()
-                                                    .size(9.5_f32)
-                                                    .color(TEXT_MUTED),
-                                            )
-                                            .frame(false),
-                                        )
-                                        .clicked()
-                                    {
-                                        self.copy_with_history(
-                                            ctx,
-                                            &format!("{label} {formatted}"),
-                                            label,
-                                        );
-                                    }
-                                });
-                            });
-                        });
-                    ui.add_space(4.0_f32);
-                }
+                            }
+
+                            ui.painter().text(
+                                Pos2::new(cell_rect.left() + 12.0_f32, cell_rect.bottom() - 12.0_f32),
+                                egui::Align2::LEFT_BOTTOM,
+                                &time_str,
+                                egui::FontId::monospace(16.0_f32),
+                                TEXT_PRIMARY,
+                            );
+
+                            if resp.on_hover_text("Click to copy").clicked() {
+                                let copy_txt = format!("{label} {}", converted.format("%Y-%m-%d %H:%M"));
+                                self.copy_with_history(ctx, &copy_txt, label);
+                            }
+
+                            if idx % 2 == 1 {
+                                ui.end_row();
+                            }
+                        }
+                    });
+                let _ = Utc::now();
             }
             Err(err) => {
-                Self::output_box(ui, &err, true, false);
+                ui.label(RichText::new(err).size(11.5_f32).color(ACCENT_HOVER));
             }
         }
     }
 
     fn render_unit_converter(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = Vec2::new(4.0_f32, 4.0_f32);
+        // Flat text category tabs with tiny red underline
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 12.0_f32;
             for &cat in UnitCategory::ALL {
                 let active = self.unit_category == cat;
-                let btn = egui::Button::new(
-                    RichText::new(cat.label())
-                        .monospace()
-                        .size(10.5_f32)
-                        .color(if active { ACCENT_LIGHT } else { TEXT_MUTED }),
-                )
-                .fill(if active {
-                    Color32::from_rgba_unmultiplied(255, 31, 31, 34)
-                } else {
-                    bg_card()
-                })
-                .stroke(Stroke::new(
-                    1.0_f32,
-                    if active { ACCENT } else { border_subtle() },
-                ))
-                .rounding(Rounding::same(4.0_f32));
-                if ui.add(btn).clicked() {
+                let (rect, resp) = ui.allocate_exact_size(
+                    Vec2::new(38.0_f32, 26.0_f32),
+                    egui::Sense::click(),
+                );
+                ui.painter().text(
+                    rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    cat.label(),
+                    egui::FontId::proportional(12.0_f32),
+                    if active { TEXT_PRIMARY } else { TEXT_SECONDARY },
+                );
+                if active {
+                    let ul = Rect::from_center_size(
+                        Pos2::new(rect.center().x, rect.bottom() - 1.0_f32),
+                        Vec2::new(20.0_f32, 2.0_f32),
+                    );
+                    ui.painter().rect_filled(ul, Rounding::same(1.0_f32), ACCENT);
+                }
+                if resp.clicked() {
                     self.unit_category = cat;
                     self.unit_from = cat.units()[0].to_string();
                 }
             }
         });
 
-        ui.add_space(8.0_f32);
+        ui.add_space(10.0_f32);
+
         ui.horizontal(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut self.unit_input)
-                    .desired_width(ui.available_width() - 74.0_f32)
-                    .margin(egui::Margin::same(7.0_f32))
-                    .font(egui::TextStyle::Monospace),
+                    .desired_width(ui.available_width() - 82.0_f32)
+                    .margin(egui::Margin::symmetric(10.0_f32, 8.0_f32))
+                    .font(egui::FontId::monospace(14.0_f32)),
             );
             let units = self.unit_category.units();
             egui::ComboBox::from_id_salt("unit_from_cb")
-                .width(64.0_f32)
+                .width(72.0_f32)
                 .selected_text(&self.unit_from)
                 .show_ui(ui, |ui| {
+                    ui.visuals_mut().window_fill = POPUP_OPAQUE;
                     for &u in units {
                         ui.selectable_value(&mut self.unit_from, u.to_string(), u);
                     }
                 });
         });
 
-        ui.add_space(8.0_f32);
+        ui.add_space(10.0_f32);
+
         match self.unit_input.trim().parse::<f64>() {
             Ok(val) => {
-                for (u, converted) in
-                    unit_converter::convert_all(self.unit_category, val, &self.unit_from)
-                {
-                    let formatted = format!("{} {u}", unit_converter::format_unit_val(converted));
-                    egui::Frame::none()
-                        .fill(bg_card())
-                        .stroke(Stroke::new(1.0_f32, border_subtle()))
-                        .inner_margin(egui::Margin::symmetric(8.0_f32, 6.0_f32))
-                        .rounding(Rounding::same(4.0_f32))
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.label(
-                                    RichText::new(&formatted)
-                                        .monospace()
-                                        .size(11.5_f32)
-                                        .color(if u == self.unit_from {
-                                            ACCENT_LIGHT
-                                        } else {
-                                            TEXT_PRIMARY
-                                        }),
-                                );
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    if ui
-                                        .add(
-                                            egui::Button::new(
-                                                RichText::new("Copy")
-                                                    .monospace()
-                                                    .size(9.5_f32)
-                                                    .color(TEXT_MUTED),
-                                            )
-                                            .frame(false),
-                                        )
-                                        .clicked()
-                                    {
-                                        self.copy_with_history(ctx, &formatted, u);
-                                    }
-                                });
-                            });
-                        });
-                    ui.add_space(4.0_f32);
-                }
+                let rows = unit_converter::convert_all(self.unit_category, val, &self.unit_from);
+                egui::Frame::none()
+                    .fill(card_bg())
+                    .stroke(Stroke::NONE)
+                    .inner_margin(egui::Margin::symmetric(12.0_f32, 4.0_f32))
+                    .rounding(Rounding::same(6.0_f32))
+                    .show(ui, |ui| {
+                        for (i, (u, converted)) in rows.iter().enumerate() {
+                            if i > 0 {
+                                Self::draw_divider(ui);
+                            }
+                            let val_txt = unit_converter::format_unit_val(*converted);
+                            let full_copy = format!("{val_txt} {u}");
+                            let (row_rect, resp) = ui.allocate_exact_size(
+                                Vec2::new(ui.available_width(), 34.0_f32),
+                                egui::Sense::click(),
+                            );
+                            if resp.hovered() {
+                                ui.painter().rect_filled(row_rect, Rounding::same(4.0_f32), card_hover());
+                            }
+                            ui.painter().text(
+                                Pos2::new(row_rect.left() + 4.0_f32, row_rect.center().y),
+                                egui::Align2::LEFT_CENTER,
+                                *u,
+                                egui::FontId::proportional(12.0_f32),
+                                if *u == self.unit_from { ACCENT_HOVER } else { TEXT_SECONDARY },
+                            );
+                            ui.painter().text(
+                                Pos2::new(row_rect.right() - 4.0_f32, row_rect.center().y),
+                                egui::Align2::RIGHT_CENTER,
+                                &val_txt,
+                                egui::FontId::monospace(13.0_f32),
+                                TEXT_PRIMARY,
+                            );
+                            if resp.on_hover_text("Click to copy").clicked() {
+                                self.copy_with_history(ctx, &full_copy, u);
+                            }
+                        }
+                    });
             }
             Err(_) => {
-                Self::output_box(ui, "Enter a valid number", true, false);
+                ui.label(RichText::new("Enter a valid number").size(12.0_f32).color(TEXT_MUTED));
             }
         }
     }
 
     fn render_scratchpad(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let editor_h = (ui.available_height() - 36.0_f32).max(160.0_f32);
         let resp = ui.add(
             egui::TextEdit::multiline(&mut self.scratchpad_text)
-                .hint_text("Quick notes (auto-saves to %APPDATA%/GemDex/scratchpad.txt)")
-                .desired_rows(11)
-                .desired_width(f32::INFINITY)
-                .margin(egui::Margin::same(8.0_f32))
-                .font(egui::TextStyle::Monospace),
+                .hint_text("Quick notes — auto-saves locally…")
+                .min_size(Vec2::new(ui.available_width(), editor_h))
+                .margin(egui::Margin::same(10.0_f32))
+                .font(egui::FontId::monospace(12.5_f32)),
         );
         if resp.changed() {
             self.scratchpad_dirty = Some(Instant::now());
@@ -1026,26 +1047,26 @@ impl DrawerPanel {
 
         ui.add_space(8.0_f32);
         ui.horizontal(|ui| {
-            let note = self.scratchpad_text.clone();
-            self.copy_button(ui, ctx, &note, "note");
-            if ui
-                .add(
-                    egui::Button::new(
-                        RichText::new("Clear")
-                            .monospace()
-                            .size(11.0_f32)
-                            .color(TEXT_MUTED),
-                    )
-                    .fill(bg_card())
-                    .stroke(Stroke::new(1.0_f32, border_subtle()))
-                    .rounding(Rounding::same(4.0_f32)),
-                )
-                .clicked()
-            {
-                self.scratchpad_text.clear();
-                let _ = scratchpad::save("");
-                self.scratchpad_dirty = None;
-            }
+            let status = if self.scratchpad_dirty.is_some() {
+                "Saving…".to_string()
+            } else {
+                format!("Saved · {} chars", self.scratchpad_text.chars().count())
+            };
+            ui.label(RichText::new(status).size(11.0_f32).color(TEXT_MUTED));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let clear_btn = egui::Button::new(RichText::new("Clear").size(11.0_f32).color(TEXT_SECONDARY))
+                    .fill(Color32::TRANSPARENT)
+                    .stroke(Stroke::NONE)
+                    .min_size(Vec2::new(42.0_f32, 26.0_f32))
+                    .rounding(Rounding::same(4.0_f32));
+                if ui.add(clear_btn).clicked() {
+                    self.scratchpad_text.clear();
+                    let _ = scratchpad::save("");
+                    self.scratchpad_dirty = None;
+                }
+                let note = self.scratchpad_text.clone();
+                self.subtle_copy_btn(ui, ctx, &note, "note");
+            });
         });
     }
 
@@ -1053,68 +1074,41 @@ impl DrawerPanel {
         ui.horizontal(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut self.clipboard.draft_pin)
-                    .hint_text("Add pinned snippet...")
+                    .hint_text("Pin a snippet…")
                     .desired_width(ui.available_width() - 52.0_f32)
-                    .margin(egui::Margin::same(7.0_f32))
-                    .font(egui::TextStyle::Monospace),
+                    .margin(egui::Margin::symmetric(10.0_f32, 6.0_f32))
+                    .font(egui::FontId::monospace(12.0_f32)),
             );
-            if ui
-                .add(
-                    egui::Button::new(
-                        RichText::new("Pin")
-                            .monospace()
-                            .size(11.0_f32)
-                            .color(Color32::WHITE),
-                    )
-                    .fill(ACCENT)
-                    .stroke(Stroke::NONE)
-                    .rounding(Rounding::same(4.0_f32)),
-                )
-                .clicked()
-            {
+            if Self::primary_btn(ui, "Pin").clicked() {
                 let text = self.clipboard.draft_pin.clone();
                 self.clipboard.pin(&text);
                 self.clipboard.draft_pin.clear();
             }
         });
 
-        ui.add_space(8.0_f32);
-        ui.label(
-            RichText::new("PINNED")
-                .monospace()
-                .size(10.0_f32)
-                .color(TEXT_MUTED),
-        );
+        ui.add_space(12.0_f32);
+        ui.label(RichText::new("PINNED").size(10.5_f32).color(TEXT_MUTED));
         ui.add_space(4.0_f32);
+
         if self.clipboard.pins.is_empty() {
-            ui.label(
-                RichText::new("No pinned snippets yet.")
-                    .size(11.0_f32)
-                    .color(TEXT_MUTED),
-            );
+            ui.label(RichText::new("No pinned snippets yet.").size(11.5_f32).color(TEXT_MUTED));
         } else {
             let mut to_remove = None;
             for (i, pin) in self.clipboard.pins.clone().iter().enumerate() {
-                let frame_resp = egui::Frame::none()
-                    .fill(bg_card())
-                    .stroke(Stroke::new(1.0_f32, border_subtle()))
-                    .inner_margin(egui::Margin {
-                        left: 10.0_f32,
-                        right: 7.0_f32,
-                        top: 5.0_f32,
-                        bottom: 5.0_f32,
-                    })
-                    .rounding(Rounding::same(4.0_f32))
+                egui::Frame::none()
+                    .fill(card_bg())
+                    .stroke(Stroke::NONE)
+                    .inner_margin(egui::Margin::symmetric(10.0_f32, 6.0_f32))
+                    .rounding(Rounding::same(6.0_f32))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
+                            let (dot, _) = ui.allocate_exact_size(Vec2::splat(6.0_f32), egui::Sense::hover());
+                            ui.painter().circle_filled(dot.center(), 2.5_f32, ACCENT);
                             let preview: String = pin.chars().take(28).collect();
                             if ui
                                 .add(
                                     egui::Button::new(
-                                        RichText::new(preview)
-                                            .monospace()
-                                            .size(11.0_f32)
-                                            .color(TEXT_PRIMARY),
+                                        RichText::new(preview).monospace().size(11.5_f32).color(TEXT_PRIMARY),
                                     )
                                     .frame(false),
                                 )
@@ -1125,12 +1119,7 @@ impl DrawerPanel {
                             }
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 if ui
-                                    .add(
-                                        egui::Button::new(
-                                            RichText::new("×").monospace().color(TEXT_MUTED),
-                                        )
-                                        .frame(false),
-                                    )
+                                    .add(egui::Button::new(RichText::new("×").size(13.0_f32).color(TEXT_MUTED)).frame(false))
                                     .on_hover_text("Unpin")
                                     .clicked()
                                 {
@@ -1139,68 +1128,48 @@ impl DrawerPanel {
                             });
                         });
                     });
-                let r = frame_resp.response.rect;
-                let bar = Rect::from_min_max(
-                    Pos2::new(r.left() + 1.0_f32, r.top() + 3.0_f32),
-                    Pos2::new(r.left() + 3.0_f32, r.bottom() - 3.0_f32),
-                );
-                ui.painter().rect_filled(bar, Rounding::same(1.0_f32), ACCENT);
-                ui.add_space(3.0_f32);
+                ui.add_space(4.0_f32);
             }
             if let Some(idx) = to_remove {
                 self.clipboard.unpin(idx);
             }
         }
 
-        ui.add_space(8.0_f32);
-        ui.label(
-            RichText::new("RECENT (LAST 10)")
-                .monospace()
-                .size(10.0_f32)
-                .color(TEXT_MUTED),
-        );
+        ui.add_space(10.0_f32);
+        ui.label(RichText::new("RECENT").size(10.5_f32).color(TEXT_MUTED));
         ui.add_space(4.0_f32);
+
         if self.clipboard.history.is_empty() {
             ui.label(
-                RichText::new("Copy any tool result to populate history.")
-                    .size(11.0_f32)
+                RichText::new("Copy any tool result to build history.")
+                    .size(11.5_f32)
                     .color(TEXT_MUTED),
             );
         } else {
             for item in self.clipboard.history.clone() {
                 egui::Frame::none()
-                    .fill(bg_card())
-                    .stroke(Stroke::new(1.0_f32, border_subtle()))
-                    .inner_margin(egui::Margin::symmetric(8.0_f32, 5.0_f32))
-                    .rounding(Rounding::same(4.0_f32))
+                    .fill(card_bg())
+                    .stroke(Stroke::NONE)
+                    .inner_margin(egui::Margin::symmetric(10.0_f32, 5.0_f32))
+                    .rounding(Rounding::same(6.0_f32))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             let preview: String = item.chars().take(26).collect();
                             if ui
                                 .add(
                                     egui::Button::new(
-                                        RichText::new(preview)
-                                            .monospace()
-                                            .size(11.0_f32)
-                                            .color(TEXT_PRIMARY),
+                                        RichText::new(preview).monospace().size(11.5_f32).color(TEXT_SECONDARY),
                                     )
                                     .frame(false),
                                 )
+                                .on_hover_text("Click to copy")
                                 .clicked()
                             {
                                 self.copy_with_history(ctx, &item, "snippet");
                             }
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 if ui
-                                    .add(
-                                        egui::Button::new(
-                                            RichText::new("Pin")
-                                                .monospace()
-                                                .size(9.5_f32)
-                                                .color(ACCENT_LIGHT),
-                                        )
-                                        .frame(false),
-                                    )
+                                    .add(egui::Button::new(RichText::new("Pin").size(10.5_f32).color(ACCENT_HOVER)).frame(false))
                                     .clicked()
                                 {
                                     self.clipboard.pin(&item);
@@ -1208,241 +1177,154 @@ impl DrawerPanel {
                             });
                         });
                     });
-                ui.add_space(3.0_f32);
+                ui.add_space(4.0_f32);
             }
         }
     }
 
     fn render_text_utils(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        let (words, chars) = text_utils::counts(&self.text_input);
-        ui.label(
-            RichText::new(format!("{words} words · {chars} chars"))
-                .monospace()
-                .size(10.0_f32)
-                .color(TEXT_MUTED),
-        );
-        ui.add_space(4.0_f32);
-
         ui.add(
             egui::TextEdit::multiline(&mut self.text_input)
-                .hint_text("Paste or type text to transform...")
-                .desired_rows(5)
-                .desired_width(f32::INFINITY)
-                .margin(egui::Margin::same(8.0_f32))
-                .font(egui::TextStyle::Monospace),
+                .hint_text("Paste or type text to transform…")
+                .min_size(Vec2::new(ui.available_width(), 88.0_f32))
+                .margin(egui::Margin::same(10.0_f32))
+                .font(egui::FontId::monospace(12.5_f32)),
         );
 
-        ui.add_space(8.0_f32);
-        let buttons = [
-            "UPPER", "lower", "Title Case", "Trim", "JSON Pretty", "JSON Min", "B64 Enc",
-            "B64 Dec", "URL Enc", "URL Dec",
+        ui.add_space(10.0_f32);
+
+        // 2x4 action pill grid
+        let actions = [
+            "UPPER", "lower", "Title", "Trim",
+            "JSON Pretty", "JSON Min", "Base64", "URL Enc",
         ];
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = Vec2::new(4.0_f32, 4.0_f32);
-            for label in buttons {
-                let btn = egui::Button::new(
-                    RichText::new(label)
-                        .monospace()
-                        .size(10.0_f32)
-                        .color(TEXT_PRIMARY),
-                )
-                .fill(bg_card())
-                .stroke(Stroke::new(1.0_f32, border_subtle()))
-                .rounding(Rounding::same(4.0_f32));
-                if ui.add(btn).clicked() {
-                    self.text_error = None;
-                    let res: Result<String, String> = match label {
-                        "UPPER" => Ok(self.text_input.to_uppercase()),
-                        "lower" => Ok(self.text_input.to_lowercase()),
-                        "Title Case" => Ok(text_utils::to_title_case(&self.text_input)),
-                        "Trim" => Ok(text_utils::trim_strip(&self.text_input)),
-                        "JSON Pretty" => text_utils::json_pretty(&self.text_input),
-                        "JSON Min" => text_utils::json_minify(&self.text_input),
-                        "B64 Enc" => Ok(text_utils::base64_encode(&self.text_input)),
-                        "B64 Dec" => text_utils::base64_decode(&self.text_input),
-                        "URL Enc" => Ok(text_utils::url_encode(&self.text_input)),
-                        "URL Dec" => text_utils::url_decode(&self.text_input),
-                        _ => Ok(self.text_input.clone()),
-                    };
-                    match res {
-                        Ok(out) => self.text_input = out,
-                        Err(e) => self.text_error = Some(e),
+        egui::Grid::new("text_util_grid")
+            .num_columns(4)
+            .spacing(Vec2::new(6.0_f32, 6.0_f32))
+            .show(ui, |ui| {
+                let w = (ui.available_width() - 18.0_f32) * 0.25_f32;
+                for (idx, label) in actions.iter().enumerate() {
+                    let btn = egui::Button::new(RichText::new(*label).size(10.5_f32).color(TEXT_PRIMARY))
+                        .fill(card_bg())
+                        .stroke(Stroke::NONE)
+                        .min_size(Vec2::new(w, 28.0_f32))
+                        .rounding(Rounding::same(4.0_f32));
+                    if ui.add(btn).clicked() {
+                        self.text_error = None;
+                        let res = match *label {
+                            "UPPER" => Ok(self.text_input.to_uppercase()),
+                            "lower" => Ok(self.text_input.to_lowercase()),
+                            "Title" => Ok(text_utils::to_title_case(&self.text_input)),
+                            "Trim" => Ok(text_utils::trim_strip(&self.text_input)),
+                            "JSON Pretty" => text_utils::json_pretty(&self.text_input),
+                            "JSON Min" => text_utils::json_minify(&self.text_input),
+                            "Base64" => Ok(text_utils::base64_encode(&self.text_input)),
+                            "URL Enc" => Ok(text_utils::url_encode(&self.text_input)),
+                            _ => Ok(self.text_input.clone()),
+                        };
+                        match res {
+                            Ok(out) => self.text_input = out,
+                            Err(e) => self.text_error = Some(e),
+                        }
+                    }
+                    if idx % 4 == 3 {
+                        ui.end_row();
                     }
                 }
-            }
-        });
+            });
 
-        if let Some(err) = self.text_error.clone() {
+        if let Some(err) = &self.text_error {
             ui.add_space(6.0_f32);
-            Self::output_box(ui, &err, true, false);
+            ui.label(RichText::new(err).size(11.0_f32).color(ACCENT_HOVER));
         }
 
-        ui.add_space(8.0_f32);
-        let text_copy = self.text_input.clone();
-        self.copy_button(ui, ctx, &text_copy, "text");
+        ui.add_space(10.0_f32);
+        ui.horizontal(|ui| {
+            let (words, chars) = text_utils::counts(&self.text_input);
+            ui.label(RichText::new(format!("{words} words · {chars} chars")).size(11.0_f32).color(TEXT_MUTED));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let txt = self.text_input.clone();
+                self.subtle_copy_btn(ui, ctx, &txt, "text");
+            });
+        });
     }
 
     fn render_extras(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        ui.label(
-            RichText::new("SCREEN EYEDROPPER")
-                .monospace()
-                .size(10.0_f32)
-                .color(TEXT_MUTED),
-        );
-        ui.add_space(4.0_f32);
-        let label = if self.sampling_color {
-            "Click or Enter to Lock"
-        } else {
-            "Pick Pixel Color"
-        };
-        let btn = egui::Button::new(
-            RichText::new(label)
-                .monospace()
-                .size(11.0_f32)
-                .color(Color32::WHITE),
-        )
-        .fill(if self.sampling_color { ACCENT_LIGHT } else { ACCENT })
-        .stroke(Stroke::NONE)
-        .rounding(Rounding::same(4.0_f32));
-        if ui.add(btn).clicked() {
-            self.sampling_color = !self.sampling_color;
-        }
-
-        if let Some(c) = self.picked_color {
-            ui.add_space(8.0_f32);
-            egui::Frame::none()
-                .fill(bg_card())
-                .stroke(Stroke::new(1.0_f32, border_subtle()))
-                .inner_margin(egui::Margin::same(10.0_f32))
-                .rounding(Rounding::same(4.0_f32))
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        let (swatch, _) =
-                            ui.allocate_exact_size(Vec2::new(32.0_f32, 32.0_f32), egui::Sense::hover());
-                        ui.painter().rect_filled(
-                            swatch,
-                            Rounding::same(4.0_f32),
-                            Color32::from_rgb(c.r, c.g, c.b),
-                        );
-                        ui.painter().rect_stroke(
-                            swatch,
-                            Rounding::same(4.0_f32),
-                            Stroke::new(1.0_f32, border_subtle()),
-                        );
-                        ui.vertical(|ui| {
-                            let hex = c.hex();
-                            let rgb = c.rgb_string();
-                            ui.label(
-                                RichText::new(&hex)
-                                    .monospace()
-                                    .strong()
-                                    .color(TEXT_PRIMARY),
-                            );
-                            ui.label(
-                                RichText::new(&rgb)
-                                    .monospace()
-                                    .size(10.5_f32)
-                                    .color(TEXT_MUTED),
-                            );
-                        });
-                    });
+        // Top half: Eyedropper
+        ui.label(RichText::new("EYEDROPPER").size(10.5_f32).color(TEXT_MUTED));
+        ui.add_space(6.0_f32);
+        let c = self.picked_color.unwrap_or(RgbColor { r: 255, g: 31, b: 31 });
+        egui::Frame::none()
+            .fill(card_bg())
+            .stroke(Stroke::NONE)
+            .inner_margin(egui::Margin::same(10.0_f32))
+            .rounding(Rounding::same(6.0_f32))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let (swatch, sw_resp) =
+                        ui.allocate_exact_size(Vec2::splat(46.0_f32), egui::Sense::click());
+                    ui.painter().rect_filled(swatch, Rounding::same(6.0_f32), Color32::from_rgb(c.r, c.g, c.b));
+                    if sw_resp.on_hover_text("Copy HEX").clicked() {
+                        let hex = c.hex();
+                        self.copy_with_history(ctx, &hex, &hex);
+                    }
                     ui.add_space(6.0_f32);
-                    ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
                         let hex = c.hex();
                         let rgb = c.rgb_string();
-                        self.copy_button(ui, ctx, &hex, "HEX");
-                        if ui
-                            .add(
-                                egui::Button::new(
-                                    RichText::new("Copy RGB")
-                                        .monospace()
-                                        .size(11.0_f32)
-                                        .color(TEXT_PRIMARY),
-                                )
-                                .fill(bg_card())
-                                .stroke(Stroke::new(1.0_f32, border_subtle()))
-                                .rounding(Rounding::same(4.0_f32)),
-                            )
-                            .clicked()
-                        {
+                        if ui.add(egui::Button::new(RichText::new(&hex).monospace().size(13.0_f32).color(TEXT_PRIMARY)).frame(false)).clicked() {
+                            self.copy_with_history(ctx, &hex, "HEX");
+                        }
+                        if ui.add(egui::Button::new(RichText::new(&rgb).monospace().size(11.0_f32).color(TEXT_SECONDARY)).frame(false)).clicked() {
                             self.copy_with_history(ctx, &rgb, "RGB");
                         }
                     });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let lbl = if self.sampling_color { "Lock" } else { "Pick" };
+                        if Self::primary_btn(ui, lbl).clicked() {
+                            self.sampling_color = !self.sampling_color;
+                        }
+                    });
                 });
-        }
+            });
 
-        ui.add_space(12.0_f32);
-        ui.separator();
-        ui.add_space(10.0_f32);
+        ui.add_space(16.0_f32);
+        Self::draw_divider(ui);
+        ui.add_space(14.0_f32);
 
-        ui.label(
-            RichText::new("FOCUS TIMER")
-                .monospace()
-                .size(10.0_f32)
-                .color(TEXT_MUTED),
-        );
+        // Bottom half: Mini Focus Timer
+        ui.label(RichText::new("FOCUS TIMER").size(10.5_f32).color(TEXT_MUTED));
+        ui.add_space(4.0_f32);
         ui.label(
             RichText::new(self.timer.formatted())
                 .monospace()
-                .strong()
                 .size(28.0_f32)
-                .color(if self.timer.running {
-                    ACCENT_LIGHT
-                } else {
-                    TEXT_PRIMARY
-                }),
+                .strong()
+                .color(if self.timer.running { ACCENT_HOVER } else { TEXT_PRIMARY }),
         );
-        ui.add_space(6.0_f32);
+        ui.add_space(8.0_f32);
         ui.horizontal(|ui| {
             for mins in [5u64, 15, 25] {
-                if ui
-                    .add(
-                        egui::Button::new(
-                            RichText::new(format!("{mins}m"))
-                                .monospace()
-                                .size(11.0_f32)
-                                .color(TEXT_PRIMARY),
-                        )
-                        .fill(bg_card())
-                        .stroke(Stroke::new(1.0_f32, border_subtle()))
-                        .rounding(Rounding::same(4.0_f32)),
-                    )
-                    .clicked()
-                {
+                let pbtn = egui::Button::new(RichText::new(format!("{mins}m")).monospace().size(11.0_f32).color(TEXT_SECONDARY))
+                    .fill(card_bg())
+                    .stroke(Stroke::NONE)
+                    .min_size(Vec2::new(38.0_f32, 26.0_f32))
+                    .rounding(Rounding::same(4.0_f32));
+                if ui.add(pbtn).clicked() {
                     self.timer.set_minutes(mins);
                 }
             }
-            let toggle_label = if self.timer.running { "Pause" } else { "Start" };
-            if ui
-                .add(
-                    egui::Button::new(
-                        RichText::new(toggle_label)
-                            .monospace()
-                            .size(11.0_f32)
-                            .color(Color32::WHITE),
-                    )
-                    .fill(ACCENT)
-                    .stroke(Stroke::NONE)
-                    .rounding(Rounding::same(4.0_f32)),
-                )
-                .clicked()
-            {
+            ui.add_space(4.0_f32);
+            let lbl = if self.timer.running { "Pause" } else { "Start" };
+            if Self::primary_btn(ui, lbl).clicked() {
                 self.timer.toggle();
             }
-            if ui
-                .add(
-                    egui::Button::new(
-                        RichText::new("Reset")
-                            .monospace()
-                            .size(11.0_f32)
-                            .color(TEXT_MUTED),
-                    )
-                    .fill(bg_card())
-                    .stroke(Stroke::new(1.0_f32, border_subtle()))
-                    .rounding(Rounding::same(4.0_f32)),
-                )
-                .clicked()
-            {
+            let reset_btn = egui::Button::new(RichText::new("Reset").size(11.0_f32).color(TEXT_MUTED))
+                .fill(Color32::TRANSPARENT)
+                .stroke(Stroke::NONE)
+                .min_size(Vec2::new(42.0_f32, 26.0_f32))
+                .rounding(Rounding::same(4.0_f32));
+            if ui.add(reset_btn).clicked() {
                 self.timer.reset();
             }
         });
