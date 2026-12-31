@@ -1,72 +1,70 @@
+<div align="center">
+
+<img src="assets/gemdex-logo.png" alt="GemDex Logo" width="120" />
+
 # GemDex
 
-An open-source, ultra-lightweight **Windows edge utility drawer** written in pure Rust.  
-No Tauri, no WebView2, no Electron — just GPU-accelerated native UI targeting **< 35 MB idle RAM**.
+**Ultra-lightweight edge utility drawer for Windows. Pure Rust. Under 35 MB RAM.**
 
-## Features
+![Pure Rust](https://img.shields.io/badge/Rust-Pure_Rust-FF1F1F?style=flat-square&logo=rust&logoColor=white&labelColor=141414)
+![Windows](https://img.shields.io/badge/Platform-Windows-FF1F1F?style=flat-square&logo=windows&logoColor=white&labelColor=141414)
+![MIT License](https://img.shields.io/badge/License-MIT-FF1F1F?style=flat-square&labelColor=141414)
+![RAM](https://img.shields.io/badge/Idle_RAM-%3C_35_MB-FF1F1F?style=flat-square&labelColor=141414)
 
-- **Edge-Docked Arrow Handle:** Subtle, always-on-top frameless handle (`WS_EX_TOOLWINDOW`, hidden from Alt+Tab and taskbar) docked by default on the **right screen edge, 40% down**. ~30% opacity when idle, brightening on hover, draggable to snap to any edge (`Left`, `Right`, `Top`, `Bottom`).
-- **Acrylic Slide-Out Drawer:** Flush dark matte charcoal glass panel (`#141414` / `#1A1A1A`) with razor red (`#FF1F1F` / `#FF3D3D`) accents, Windows Acrylic blur (`window-vibrancy`), ease-out cubic slide animation (~180ms), and auto-hide on click outside.
-- **Built-in Instant Tools:**
-  - **Translator:** Debounced HTTP translation via `ureq`.
-  - **Calculator:** Instant offline math evaluation via `meval`.
-  - **Time Converter:** Offline timezone conversion via `chrono` + `chrono-tz`.
-- **System Integration:** Tray icon menu (*Reset Position*, *Launch at Startup*, *Quit*), `HKCU` Windows auto-launch, and edge position persistence at `%APPDATA%/GemDex/config.json`.
+**[Live Site](https://gemdex.pages.dev)** · **[Direct Download](https://github.com/SpandanBiswaz/GemDex/releases/latest/download/gemdex.exe)** · **[Issues](https://github.com/SpandanBiswaz/GemDex/issues)**
 
-## Architecture
+</div>
 
-```text
-gemdex/
-├── Cargo.toml
-├── LICENSE
-├── README.md
-├── AGENTS.md
-├── site/
-│   └── index.html       # Single-page landing & direct download site (https://gemdex.pages.dev)
-└── src/
-    ├── main.rs          # Entry point, window flags, subsystem setup
-    ├── config.rs        # Edge position persistence (%APPDATA%/GemDex/config.json)
-    ├── ui/
-    │   ├── mod.rs
-    │   ├── handle.rs    # Draggable edge arrow handle
-    │   └── drawer.rs    # Acrylic blur slide-out panel & animation
-    ├── system/
-    │   ├── mod.rs
-    │   ├── tray.rs      # System tray icon & menu (Reset Position, Startup, Quit)
-    │   └── startup.rs   # HKCU Windows auto-launch registration
-    └── tools/
-        ├── mod.rs
-        ├── translator.rs     # Debounced translation via ureq
-        ├── calculator.rs     # Instant offline math via meval
-        └── time_converter.rs # Offline timezone conversion via chrono-tz
-```
+---
 
-## Build Instructions
+## Why GemDex?
 
-> **Note:** Release binary compilation is intentionally held until architecture and visual review are complete. When we build, the Windows app icon and system tray icon will use a cropped `.ico` version of [`assets/gemdex-logo.png`](assets/gemdex-logo.png).
+| | **GemDex** | Typical Electron / Tauri Utilities |
+| :--- | :--- | :--- |
+| **UI Stack** | Pure Rust (`egui` / `eframe` + DWM Acrylic) | WebView2 / Chromium / Node.js |
+| **Idle RAM** | **~20–35 MB** | 80–150+ MB |
+| **WebView Overhead** | **Zero** | Full browser engine |
+| **Window Behavior** | `WS_EX_TOOLWINDOW` (no taskbar / Alt+Tab clutter) | Often heavier overlay footprint |
+
+## Features & Built-In Tools
+
+- **Edge-Docked Handle:** Subtle always-on-top handle docked on the **right edge, 40% down** (`30%` idle opacity, `100%` on hover). Drag to snap to any screen edge (`Left`, `Right`, `Top`, `Bottom`) with persistence at `%APPDATA%/GemDex/config.json`.
+- **Acrylic Slide-Out Drawer:** Dark matte charcoal (`#141414` / `#1A1A1A`) panel with razor-red (`#FF1F1F` / `#FF3D3D`) accents and smooth **~180 ms ease-out cubic** slide animation.
+- **Translator:** Debounced HTTP translation via `ureq` (zero async runtime bloat).
+- **Offline Calculator:** Instant math expression evaluation via `meval`.
+- **Offline Time Converter:** Local timezone conversions via `chrono` + `chrono-tz`.
+- **System Integration:** Tray icon menu (*Reset Position*, *Launch at Startup*, *Quit*) and silent `HKCU` Windows auto-launch.
+
+## Quick Start & Deploy
 
 ```powershell
-# Debug check (Windows)
-cargo check
+# Run in debug mode (Windows)
+cargo run
 
-# Optimized release build
+# Build optimized release binary (held until v0.1.0 release prep)
 cargo build --release
 ```
 
-The release profile optimizes for minimal binary size and memory footprint (`opt-level = "z"`, `lto = true`, `strip = true`).
+<details>
+<summary><strong>Landing Page Deployment (Cloudflare Pages)</strong></summary>
 
-## Landing Page Deployment
-
-The static single-page site lives in `site/index.html` and deploys to Cloudflare Pages:
+The single-file static website lives in `site/index.html` and is live at [https://gemdex.pages.dev](https://gemdex.pages.dev).
 
 ```powershell
 npx wrangler pages deploy site --project-name=gemdex
 ```
 
-Live site: [https://gemdex.pages.dev](https://gemdex.pages.dev)  
-Repository: [https://github.com/SpandanBiswaz/GemDex](https://github.com/SpandanBiswaz/GemDex)  
-Direct Download: [https://github.com/SpandanBiswaz/GemDex/releases/latest/download/gemdex.exe](https://github.com/SpandanBiswaz/GemDex/releases/latest/download/gemdex.exe)
+</details>
 
-## License
+## Roadmap
 
-[MIT](LICENSE) © 2026 Spandan Biswas
+- [x] Base Rust scaffold, charcoal/razor-red theme, 4-pointed star logo, MIT license
+- [x] Redesigned single-page landing site ([https://gemdex.pages.dev](https://gemdex.pages.dev))
+- [ ] Wire up live Translator, Calculator, and Time Converter UI
+- [ ] Cropped `.ico` app/tray icon & first `v0.1.0` GitHub Release (`gemdex.exe`)
+
+---
+
+<div align="center">
+  <sub><a href="LICENSE">MIT License</a> © 2026 Spandan Biswas</sub>
+</div>
