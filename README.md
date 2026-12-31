@@ -60,7 +60,7 @@ npx wrangler pages deploy site --project-name=gemdex
 
 - [x] Base Rust scaffold, charcoal/razor-red theme, 4-pointed star logo, MIT license
 - [x] Redesigned single-page landing site ([https://gemdex.pages.dev](https://gemdex.pages.dev))
-- [ ] Wire up live Translator, Calculator, and Time Converter UI
+- [x] Wire up compact 8-tool suite (Translator, Calc, Time, Units, Scratchpad, Clipboard Pins, Text Utils, Color Picker & Timer) & edge handle
 - [ ] Cropped `.ico` app/tray icon & first `v0.1.0` GitHub Release (`gemdex.exe`)
 
 ---
