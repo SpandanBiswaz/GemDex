@@ -24,7 +24,7 @@ const TEXT_MUTED: Color32 = Color32::from_rgb(113, 113, 122); // #71717A
 const POPUP_OPAQUE: Color32 = Color32::from_rgb(24, 24, 27); // #18181B
 
 fn glass_base() -> Color32 {
-    Color32::from_rgba_unmultiplied(16, 16, 18, 184) // rgba(16,16,18,0.72)
+    Color32::from_rgba_unmultiplied(16, 16, 18, 180)
 }
 fn card_bg() -> Color32 {
     Color32::from_rgba_unmultiplied(255, 255, 255, 11) // rgba(255,255,255,0.045)
@@ -87,6 +87,39 @@ fn load_logo_texture(ctx: &egui::Context) -> Option<egui::TextureHandle> {
     let size = [resized.width() as usize, resized.height() as usize];
     let color_image = egui::ColorImage::from_rgba_unmultiplied(size, resized.as_raw());
     Some(ctx.load_texture("gemdex_logo", color_image, egui::TextureOptions::LINEAR))
+}
+
+/// Crisp vector icons for UI chrome (zero Unicode glyphs that can become tofu boxes).
+fn draw_chevron_down(painter: &egui::Painter, center: Pos2, color: Color32) {
+    let s = Stroke::new(1.5_f32, color);
+    painter.line_segment(
+        [Pos2::new(center.x - 3.5_f32, center.y - 1.6_f32), Pos2::new(center.x, center.y + 2.0_f32)],
+        s,
+    );
+    painter.line_segment(
+        [Pos2::new(center.x, center.y + 2.0_f32), Pos2::new(center.x + 3.5_f32, center.y - 1.6_f32)],
+        s,
+    );
+}
+
+fn draw_minimize_dash(painter: &egui::Painter, center: Pos2, color: Color32) {
+    let s = Stroke::new(1.5_f32, color);
+    painter.line_segment(
+        [Pos2::new(center.x - 4.5_f32, center.y), Pos2::new(center.x + 4.5_f32, center.y)],
+        s,
+    );
+}
+
+fn draw_close_x(painter: &egui::Painter, center: Pos2, color: Color32, r: f32) {
+    let s = Stroke::new(1.5_f32, color);
+    painter.line_segment(
+        [Pos2::new(center.x - r, center.y - r), Pos2::new(center.x + r, center.y + r)],
+        s,
+    );
+    painter.line_segment(
+        [Pos2::new(center.x + r, center.y - r), Pos2::new(center.x - r, center.y + r)],
+        s,
+    );
 }
 
 /// Draws crisp 16×16 2D geometric vector icons (`1.5_f32` stroke).
@@ -202,6 +235,8 @@ enum PickerSide {
 pub struct DrawerPanel {
     pub open: bool,
     pub progress: f32,
+    pub request_quit: bool,
+    quit_confirm_open: bool,
     active_tab: ToolTab,
     logo_tex: Option<egui::TextureHandle>,
     logo_loaded: bool,
@@ -234,6 +269,8 @@ impl DrawerPanel {
         Self {
             open: false,
             progress: 0.0_f32,
+            request_quit: false,
+            quit_confirm_open: false,
             active_tab: ToolTab::Translate,
             logo_tex: None,
             logo_loaded: false,
@@ -274,6 +311,10 @@ impl DrawerPanel {
 
     pub fn is_animating(&self) -> bool {
         (self.open && self.progress < 1.0_f32) || (!self.open && self.progress > 0.0_f32)
+    }
+
+    pub fn has_modal_open(&self) -> bool {
+        self.lang_picker_open.is_some() || self.quit_confirm_open
     }
 
     pub fn ease_out_cubic(t: f32) -> f32 {
@@ -472,16 +513,51 @@ impl DrawerPanel {
                                     .color(TEXT_PRIMARY),
                             );
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                let close_btn = egui::Button::new(
-                                    RichText::new("×").size(16.0_f32).color(TEXT_SECONDARY),
-                                )
-                                .fill(Color32::TRANSPARENT)
-                                .stroke(Stroke::NONE)
-                                .min_size(Vec2::new(24.0_f32, 24.0_f32))
-                                .rounding(Rounding::same(4.0_f32));
-                                if ui.add(close_btn).on_hover_text("Close drawer").clicked() {
+                                ui.spacing_mut().item_spacing.x = 4.0_f32;
+                                // × Quit button (opens in-panel confirmation)
+                                let (x_rect, x_resp) = ui.allocate_exact_size(
+                                    Vec2::new(24.0_f32, 24.0_f32),
+                                    egui::Sense::click(),
+                                );
+                                if x_resp.hovered() {
+                                    ui.painter().rect_filled(
+                                        x_rect,
+                                        Rounding::same(4.0_f32),
+                                        Color32::from_rgba_unmultiplied(255, 31, 31, 45),
+                                    );
+                                }
+                                draw_close_x(
+                                    ui.painter(),
+                                    x_rect.center(),
+                                    if x_resp.hovered() { ACCENT_HOVER } else { TEXT_SECONDARY },
+                                    4.0_f32,
+                                );
+                                if x_resp.on_hover_text("Quit GemDex").clicked() {
+                                    self.quit_confirm_open = !self.quit_confirm_open;
+                                }
+
+                                // − Minimize to edge button
+                                let (m_rect, m_resp) = ui.allocate_exact_size(
+                                    Vec2::new(24.0_f32, 24.0_f32),
+                                    egui::Sense::click(),
+                                );
+                                if m_resp.hovered() {
+                                    ui.painter().rect_filled(
+                                        m_rect,
+                                        Rounding::same(4.0_f32),
+                                        card_hover(),
+                                    );
+                                }
+                                draw_minimize_dash(
+                                    ui.painter(),
+                                    m_rect.center(),
+                                    if m_resp.hovered() { TEXT_PRIMARY } else { TEXT_SECONDARY },
+                                );
+                                if m_resp.on_hover_text("Minimize to edge").clicked() {
+                                    self.quit_confirm_open = false;
                                     self.open = false;
                                 }
+
                                 if let Some((msg, _)) = &self.copied_toast {
                                     ui.label(
                                         RichText::new(msg).size(10.5_f32).color(ACCENT_HOVER),
@@ -575,6 +651,61 @@ impl DrawerPanel {
                 );
                 if content_rect.height() > 20.0_f32 {
                     ui.allocate_new_ui(egui::UiBuilder::new().max_rect(content_rect), |ui| {
+                        // In-panel opaque quit confirmation dialog
+                        if self.quit_confirm_open {
+                            ui.centered_and_justified(|ui| {
+                                egui::Frame::none()
+                                    .fill(POPUP_OPAQUE)
+                                    .stroke(Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 28)))
+                                    .inner_margin(egui::Margin::same(18.0_f32))
+                                    .rounding(Rounding::same(6.0_f32))
+                                    .show(ui, |ui| {
+                                        ui.set_max_width(240.0_f32);
+                                        ui.vertical_centered(|ui| {
+                                            ui.label(
+                                                RichText::new("Quit GemDex?")
+                                                    .size(15.0_f32)
+                                                    .strong()
+                                                    .color(TEXT_PRIMARY),
+                                            );
+                                            ui.add_space(6.0_f32);
+                                            ui.label(
+                                                RichText::new("This removes the edge handle and tray icon.")
+                                                    .size(11.5_f32)
+                                                    .color(TEXT_SECONDARY),
+                                            );
+                                            ui.add_space(14.0_f32);
+                                            ui.horizontal(|ui| {
+                                                let cancel_btn = egui::Button::new(
+                                                    RichText::new("Cancel").size(12.0_f32).color(TEXT_PRIMARY),
+                                                )
+                                                .fill(card_bg())
+                                                .stroke(Stroke::NONE)
+                                                .min_size(Vec2::new(82.0_f32, 28.0_f32))
+                                                .rounding(Rounding::same(4.0_f32));
+                                                if ui.add(cancel_btn).clicked() {
+                                                    self.quit_confirm_open = false;
+                                                }
+                                                let quit_btn = egui::Button::new(
+                                                    RichText::new("Quit").size(12.0_f32).strong().color(Color32::WHITE),
+                                                )
+                                                .fill(ACCENT)
+                                                .stroke(Stroke::NONE)
+                                                .min_size(Vec2::new(82.0_f32, 28.0_f32))
+                                                .rounding(Rounding::same(4.0_f32));
+                                                if ui.add(quit_btn).clicked() {
+                                                    self.request_quit = true;
+                                                }
+                                            });
+                                        });
+                                    });
+                            });
+                            if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                                self.quit_confirm_open = false;
+                            }
+                            return;
+                        }
+
                         egui::ScrollArea::vertical()
                             .auto_shrink([false, false])
                             .show(ui, |ui| match self.active_tab {
@@ -617,14 +748,20 @@ impl DrawerPanel {
                                 .color(TEXT_PRIMARY),
                         );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let close_btn = egui::Button::new(
-                                RichText::new("×").size(15.0_f32).color(TEXT_SECONDARY),
-                            )
-                            .fill(Color32::TRANSPARENT)
-                            .stroke(Stroke::NONE)
-                            .min_size(Vec2::new(22.0_f32, 22.0_f32))
-                            .rounding(Rounding::same(4.0_f32));
-                            if ui.add(close_btn).clicked() {
+                            let (cx_rect, cx_resp) = ui.allocate_exact_size(
+                                Vec2::new(22.0_f32, 22.0_f32),
+                                egui::Sense::click(),
+                            );
+                            if cx_resp.hovered() {
+                                ui.painter().rect_filled(cx_rect, Rounding::same(4.0_f32), card_hover());
+                            }
+                            draw_close_x(
+                                ui.painter(),
+                                cx_rect.center(),
+                                if cx_resp.hovered() { TEXT_PRIMARY } else { TEXT_SECONDARY },
+                                3.8_f32,
+                            );
+                            if cx_resp.clicked() {
                                 close_picker = true;
                             }
                         });
@@ -716,23 +853,34 @@ impl DrawerPanel {
             return;
         }
 
-        // Row 1: Language Bar (regular buttons + custom vector swap icon)
+        // Row 1: Language Bar (custom vector chevron & vector swap icon — zero Unicode UI glyphs)
         ui.horizontal(|ui| {
             let btn_w = (ui.available_width() - 42.0_f32) * 0.5_f32;
-            let src_label = format!("{}  ▾", translator::language_label(&self.translator.source_lang));
-            let src_btn = egui::Button::new(
-                RichText::new(src_label).size(12.0_f32).color(TEXT_PRIMARY),
-            )
-            .fill(card_bg())
-            .stroke(Stroke::NONE)
-            .min_size(Vec2::new(btn_w, 28.0_f32))
-            .rounding(Rounding::same(4.0_f32));
-            if ui.add(src_btn).clicked() {
+            let (src_rect, src_resp) =
+                ui.allocate_exact_size(Vec2::new(btn_w, 28.0_f32), egui::Sense::click());
+            ui.painter().rect_filled(
+                src_rect,
+                Rounding::same(4.0_f32),
+                if src_resp.hovered() { card_hover() } else { card_bg() },
+            );
+            ui.painter().text(
+                Pos2::new(src_rect.left() + 10.0_f32, src_rect.center().y),
+                egui::Align2::LEFT_CENTER,
+                translator::language_label(&self.translator.source_lang),
+                egui::FontId::proportional(12.0_f32),
+                TEXT_PRIMARY,
+            );
+            draw_chevron_down(
+                ui.painter(),
+                Pos2::new(src_rect.right() - 12.0_f32, src_rect.center().y),
+                TEXT_SECONDARY,
+            );
+            if src_resp.clicked() {
                 self.lang_picker_open = Some(PickerSide::Source);
                 self.lang_picker_just_opened = true;
             }
 
-            // Custom vector opposite-arrows swap icon (no Unicode tofu square)
+            // Custom vector opposite-arrows swap icon
             let (swap_rect, swap_resp) =
                 ui.allocate_exact_size(Vec2::new(30.0_f32, 28.0_f32), egui::Sense::click());
             let swap_bg = if swap_resp.hovered() { card_hover() } else { card_bg() };
@@ -752,15 +900,26 @@ impl DrawerPanel {
                 self.translator.swap_languages();
             }
 
-            let dst_label = format!("{}  ▾", translator::language_label(&self.translator.target_lang));
-            let dst_btn = egui::Button::new(
-                RichText::new(dst_label).size(12.0_f32).color(TEXT_PRIMARY),
-            )
-            .fill(card_bg())
-            .stroke(Stroke::NONE)
-            .min_size(Vec2::new(btn_w, 28.0_f32))
-            .rounding(Rounding::same(4.0_f32));
-            if ui.add(dst_btn).clicked() {
+            let (dst_rect, dst_resp) =
+                ui.allocate_exact_size(Vec2::new(btn_w, 28.0_f32), egui::Sense::click());
+            ui.painter().rect_filled(
+                dst_rect,
+                Rounding::same(4.0_f32),
+                if dst_resp.hovered() { card_hover() } else { card_bg() },
+            );
+            ui.painter().text(
+                Pos2::new(dst_rect.left() + 10.0_f32, dst_rect.center().y),
+                egui::Align2::LEFT_CENTER,
+                translator::language_label(&self.translator.target_lang),
+                egui::FontId::proportional(12.0_f32),
+                TEXT_PRIMARY,
+            );
+            draw_chevron_down(
+                ui.painter(),
+                Pos2::new(dst_rect.right() - 12.0_f32, dst_rect.center().y),
+                TEXT_SECONDARY,
+            );
+            if dst_resp.clicked() {
                 self.lang_picker_open = Some(PickerSide::Target);
                 self.lang_picker_just_opened = true;
             }
@@ -911,45 +1070,46 @@ impl DrawerPanel {
 
         ui.add_space(10.0_f32);
 
-        // Live Result Hero Card
+        // Compact fixed 72px Live Result Hero Card
         let has_err = self.calc_error.is_some();
-        let hero_frame = egui::Frame::none()
-            .fill(card_bg())
-            .stroke(Stroke::NONE)
-            .inner_margin(egui::Margin::same(14.0_f32))
-            .rounding(Rounding::same(6.0_f32))
-            .show(ui, |ui| {
-                ui.set_min_width(ui.available_width());
-                ui.vertical(|ui| {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if let Some(err) = &self.calc_error {
-                            ui.label(RichText::new(err).monospace().size(12.0_f32).color(ACCENT_HOVER));
-                        } else {
-                            ui.label(
-                                RichText::new(format!("= {}", self.calc_output))
-                                    .monospace()
-                                    .size(24.0_f32)
-                                    .strong()
-                                    .color(TEXT_PRIMARY),
-                            );
-                        }
-                    });
-                    ui.add_space(10.0_f32);
+        let card_w = ui.available_width();
+        let (card_rect, _) =
+            ui.allocate_exact_size(Vec2::new(card_w, 72.0_f32), egui::Sense::hover());
+        ui.painter().rect_filled(card_rect, Rounding::same(6.0_f32), card_bg());
+        if !has_err {
+            let bar = Rect::from_min_max(
+                Pos2::new(card_rect.left(), card_rect.top() + 8.0_f32),
+                Pos2::new(card_rect.left() + 2.0_f32, card_rect.bottom() - 8.0_f32),
+            );
+            ui.painter().rect_filled(bar, Rounding::same(1.0_f32), ACCENT);
+        }
+        ui.allocate_new_ui(
+            egui::UiBuilder::new().max_rect(card_rect.shrink2(Vec2::new(14.0_f32, 10.0_f32))),
+            |ui| {
+                ui.horizontal_centered(|ui| {
+                    if let Some(err) = &self.calc_error {
+                        ui.label(
+                            RichText::new(err)
+                                .monospace()
+                                .size(12.0_f32)
+                                .color(ACCENT_HOVER),
+                        );
+                    } else {
+                        ui.label(
+                            RichText::new(format!("= {}", self.calc_output))
+                                .monospace()
+                                .size(24.0_f32)
+                                .strong()
+                                .color(TEXT_PRIMARY),
+                        );
+                    }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let copy_val = self.calc_output.clone();
                         self.subtle_copy_btn(ui, ctx, &copy_val, "result");
                     });
                 });
-            });
-
-        if !has_err {
-            let r = hero_frame.response.rect;
-            let bar = Rect::from_min_max(
-                Pos2::new(r.left(), r.top() + 8.0_f32),
-                Pos2::new(r.left() + 2.0_f32, r.bottom() - 8.0_f32),
-            );
-            ui.painter().rect_filled(bar, Rounding::same(1.0_f32), ACCENT);
-        }
+            },
+        );
 
         ui.add_space(14.0_f32);
         ui.label(RichText::new("RECENT").size(10.5_f32).color(TEXT_MUTED));
@@ -1255,11 +1415,17 @@ impl DrawerPanel {
                                 self.copy_with_history(ctx, pin, "pin");
                             }
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if ui
-                                    .add(egui::Button::new(RichText::new("×").size(13.0_f32).color(TEXT_MUTED)).frame(false))
-                                    .on_hover_text("Unpin")
-                                    .clicked()
-                                {
+                                let (ux_rect, ux_resp) = ui.allocate_exact_size(
+                                    Vec2::new(20.0_f32, 20.0_f32),
+                                    egui::Sense::click(),
+                                );
+                                draw_close_x(
+                                    ui.painter(),
+                                    ux_rect.center(),
+                                    if ux_resp.hovered() { ACCENT_HOVER } else { TEXT_MUTED },
+                                    3.2_f32,
+                                );
+                                if ux_resp.on_hover_text("Unpin").clicked() {
                                     to_remove = Some(i);
                                 }
                             });

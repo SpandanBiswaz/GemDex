@@ -91,23 +91,22 @@ extern "system" {
     ) -> i32;
 }
 
-/// Strips `WS_EX_APPWINDOW`, sets `WS_EX_TOOLWINDOW`, triggers `SWP_FRAMECHANGED`,
-/// and enables Windows 11 native rounded corners (`DWMWA_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND`).
+/// Explicitly strips `WS_EX_APPWINDOW`, sets `WS_EX_TOOLWINDOW`, and calls `SetWindowPos(SWP_FRAMECHANGED)`.
 #[cfg(windows)]
-fn apply_native_window_chrome<W: raw_window_handle::HasWindowHandle>(target: &W) {
+fn apply_toolwindow_style<W: raw_window_handle::HasWindowHandle>(target: &W) {
     use raw_window_handle::RawWindowHandle;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, SWP_FRAMECHANGED,
-        SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+        GetWindowLongW, SetWindowLongW, SetWindowPos, GWL_EXSTYLE, SWP_FRAMECHANGED, SWP_NOMOVE,
+        SWP_NOSIZE, SWP_NOZORDER, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
     };
 
     if let Ok(handle) = target.window_handle() {
         if let RawWindowHandle::Win32(win32) = handle.as_raw() {
             let hwnd = win32.hwnd.get() as *mut core::ffi::c_void;
             unsafe {
-                let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-                let next = (style & !(WS_EX_APPWINDOW as isize)) | (WS_EX_TOOLWINDOW as isize);
-                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next);
+                let style = GetWindowLongW(hwnd, GWL_EXSTYLE);
+                let next = (style & !(WS_EX_APPWINDOW as i32)) | (WS_EX_TOOLWINDOW as i32);
+                SetWindowLongW(hwnd, GWL_EXSTYLE, next);
                 SetWindowPos(
                     hwnd,
                     std::ptr::null_mut(),
@@ -115,23 +114,7 @@ fn apply_native_window_chrome<W: raw_window_handle::HasWindowHandle>(target: &W)
                     0,
                     0,
                     0,
-                    SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER,
-                );
-
-                // Start collapsed: DWMWCP_DONOTROUND + DWMWA_COLOR_NONE prevents ghost box.
-                let corner_pref: u32 = 1;
-                let _ = DwmSetWindowAttribute(
-                    hwnd,
-                    33,
-                    (&corner_pref as *const u32).cast(),
-                    std::mem::size_of::<u32>() as u32,
-                );
-                let border_none: u32 = 0xFFFF_FFFE;
-                let _ = DwmSetWindowAttribute(
-                    hwnd,
-                    34,
-                    (&border_none as *const u32).cast(),
-                    std::mem::size_of::<u32>() as u32,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED,
                 );
             }
         }
@@ -153,7 +136,7 @@ fn set_dwm_corner_and_border<W: raw_window_handle::HasWindowHandle>(target: &W, 
                     (&corner_pref as *const u32).cast(),
                     std::mem::size_of::<u32>() as u32,
                 );
-                // DWMWA_BORDER_COLOR = 34; DWMWA_COLOR_NONE = 0xFFFFFFFE (removes ghost border)
+                // DWMWA_BORDER_COLOR = 34; DWMWA_COLOR_NONE = 0xFFFFFFFE
                 let border_none: u32 = 0xFFFF_FFFE;
                 let _ = DwmSetWindowAttribute(
                     hwnd,
@@ -170,7 +153,7 @@ fn set_dwm_corner_and_border<W: raw_window_handle::HasWindowHandle>(target: &W, 
 fn set_acrylic_enabled<W: raw_window_handle::HasWindowHandle>(target: &W, enable: bool) {
     set_dwm_corner_and_border(target, enable);
     if enable {
-        let tint = Some((16, 16, 18, 184));
+        let tint = Some((16, 16, 18, 175));
         if let Err(err) = window_vibrancy::apply_acrylic(target, tint) {
             eprintln!("[GemDex] apply_acrylic failed: {err:?}; falling back to apply_blur");
             if let Err(blur_err) = window_vibrancy::apply_blur(target, tint) {
@@ -204,12 +187,11 @@ impl GemDexApp {
 
         #[cfg(windows)]
         {
-            apply_native_window_chrome(cc);
-            // Start collapsed: NO apply_acrylic behind the 20x64 handle pill.
+            apply_toolwindow_style(cc);
+            // Start collapsed: NO apply_acrylic, DWMWCP_DONOTROUND + DWMWA_COLOR_NONE.
             set_acrylic_enabled(cc, false);
         }
 
-        // Visual palette: opaque #18181B popups, subtle dividers, razor-red focus rings.
         let subtle_border = egui::Color32::from_rgba_unmultiplied(255, 255, 255, 18);
         let popup_border = egui::Color32::from_rgba_unmultiplied(255, 255, 255, 28);
         let elevated = egui::Color32::from_rgba_unmultiplied(255, 255, 255, 11);
@@ -217,7 +199,6 @@ impl GemDexApp {
         let focus_ring = egui::Color32::from_rgba_unmultiplied(255, 31, 31, 166);
 
         let mut visuals = egui::Visuals::dark();
-        // 100% opaque #18181B popups/dropdowns so language menus never bleed through.
         visuals.window_fill = egui::Color32::from_rgb(24, 24, 27);
         visuals.window_stroke = egui::Stroke::new(1.0_f32, popup_border);
         visuals.window_rounding = egui::Rounding::same(6.0_f32);
@@ -258,7 +239,7 @@ impl GemDexApp {
             needs_viewport_sync: true,
             last_pos: egui::Pos2::ZERO,
             #[cfg(windows)]
-            chrome_applied: true,
+            chrome_applied: false,
             #[cfg(windows)]
             acrylic_active: false,
         }
@@ -284,9 +265,11 @@ impl eframe::App for GemDexApp {
     }
 
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        // Re-apply WS_EX_TOOLWINDOW once on first real frame after winit finishes showing HWND.
         #[cfg(windows)]
         if !self.chrome_applied {
-            apply_native_window_chrome(frame);
+            apply_toolwindow_style(frame);
+            set_acrylic_enabled(frame, false);
             self.chrome_applied = true;
         }
 
@@ -319,9 +302,14 @@ impl eframe::App for GemDexApp {
             }
         }
 
+        if self.drawer.request_quit {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
+        }
+
         let animation_just_finished = self.drawer.tick(ctx);
 
-        // Toggle DWM Acrylic ONLY when drawer is visible; clear completely when collapsed.
+        // Toggle DWM Acrylic ONLY when drawer is visible; clear cleanly when collapsed.
         #[cfg(windows)]
         {
             let should_acrylic = self.drawer.progress > 0.02_f32;
@@ -333,12 +321,13 @@ impl eframe::App for GemDexApp {
         #[cfg(not(windows))]
         let _ = (frame, animation_just_finished);
 
-        // Auto-hide drawer on focus loss (skip while dragging or eyedropper is active).
+        // Auto-hide drawer on focus loss (skip while dragging, sampling, picking language, or confirming quit).
         let focused = ctx.input(|i| i.focused);
         if self.was_focused
             && !focused
             && self.drawer.open
             && !self.drawer.sampling_color
+            && !self.drawer.has_modal_open()
             && !self.handle.is_dragging()
         {
             self.drawer.close();
@@ -354,11 +343,8 @@ impl eframe::App for GemDexApp {
         }
 
         let eased = self.drawer.eased_progress();
-
-        // Render drawer shell + active tool inside the non-handle area.
         self.drawer.show(ctx, &self.config, eased);
 
-        // Render flush edge handle pill / integrated collapse strip.
         match self
             .handle
             .show(ctx, &mut self.config, self.drawer.open, eased, self.last_pos)
