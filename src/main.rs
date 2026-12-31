@@ -5,17 +5,17 @@ mod system;
 mod tools;
 mod ui;
 
-use config::KrawConfig;
+use config::GemDexConfig;
 use eframe::egui;
 use system::tray::TrayController;
 use ui::drawer::DrawerPanel;
 use ui::handle::EdgeHandle;
 
 fn main() -> eframe::Result<()> {
-    let config = KrawConfig::load();
+    let config = GemDexConfig::load();
 
     let viewport = egui::ViewportBuilder::default()
-        .with_title("Kraw")
+        .with_title("GemDex")
         .with_decorations(false)
         .with_transparent(true)
         .with_always_on_top()
@@ -29,21 +29,21 @@ fn main() -> eframe::Result<()> {
     };
 
     eframe::run_native(
-        "Kraw",
+        "GemDex",
         options,
-        Box::new(move |cc| Ok(Box::new(KrawApp::new(cc, config)))),
+        Box::new(move |cc| Ok(Box::new(GemDexApp::new(cc, config)))),
     )
 }
 
-struct KrawApp {
-    config: KrawConfig,
+struct GemDexApp {
+    config: GemDexConfig,
     handle: EdgeHandle,
     drawer: DrawerPanel,
     _tray: Option<TrayController>,
 }
 
-impl KrawApp {
-    fn new(cc: &eframe::CreationContext<'_>, config: KrawConfig) -> Self {
+impl GemDexApp {
+    fn new(cc: &eframe::CreationContext<'_>, config: GemDexConfig) -> Self {
         // Apply dark matte charcoal visual style matching AGENTS.md tokens.
         let mut visuals = egui::Visuals::dark();
         visuals.panel_fill = egui::Color32::from_rgba_unmultiplied(20, 20, 20, 220);
@@ -66,13 +66,13 @@ impl KrawApp {
     }
 }
 
-impl eframe::App for KrawApp {
+impl eframe::App for GemDexApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         if let Some(tray) = &self._tray {
             if let Some(action) = tray.poll_action() {
                 match action {
                     system::tray::TrayAction::ResetPosition => {
-                        self.config = KrawConfig::default();
+                        self.config = GemDexConfig::default();
                         let _ = self.config.save();
                     }
                     system::tray::TrayAction::ToggleStartup => {

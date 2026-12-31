@@ -1,4 +1,4 @@
-# AGENTS.md — Kraw Development Guide
+# AGENTS.md — GemDex Development Guide
 
 ## Core Principles
 
@@ -20,14 +20,14 @@
 | Display Font | `Space Grotesk` | Headings, wordmark, tab labels |
 | Mono Font | `JetBrains Mono` | Calculator output, timestamps, stats |
 
-> **App & Tray Icon Note:** When compiling the release build, the Windows app icon and system tray icon will use a cropped `.ico` version of `assets/kraw-logo.jpg`.
+> **App & Tray Icon Note:** When compiling the release build, the Windows app icon and system tray icon will use a cropped `.ico` version of `assets/gemdex-logo.png`.
 
 ## Default Layout & Motion
 
 - **Starting Base Position:** `edge: Right`, `offset: 0.40` (40% down from top).
 - **Handle Opacity:** `0.30` idle, brightening to `1.0` on hover.
 - **Drawer Animation:** Ease-out cubic curve (`1 - (1 - t)^3`), duration `~180ms`.
-- **Edge Snapping:** Dragging the handle snaps to the nearest screen edge (`Left`, `Right`, `Top`, `Bottom`) and persists to `%APPDATA%/Kraw/config.json`.
+- **Edge Snapping:** Dragging the handle snaps to the nearest screen edge (`Left`, `Right`, `Top`, `Bottom`) and persists to `%APPDATA%/GemDex/config.json`.
 
 ## Folder Layout
 
@@ -55,4 +55,4 @@ src/
 - `site/index.html` must remain a **single static HTML file** with inline CSS/JS.
 - No React, no build steps, no multi-page routes.
 - Direct download button must always point to:
-  `https://github.com/SpandanBiswaz/Kraw/releases/latest/download/kraw.exe`
+  `https://github.com/SpandanBiswaz/GemDex/releases/latest/download/gemdex.exe`

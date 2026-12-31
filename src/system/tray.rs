@@ -32,7 +32,7 @@ impl TrayController {
 
         let icon = TrayIconBuilder::new()
             .with_menu(Box::new(menu))
-            .with_tooltip("Kraw — Edge Utility Drawer")
+            .with_tooltip("GemDex — Edge Utility Drawer")
             .build()?;
 
         Ok(Self {

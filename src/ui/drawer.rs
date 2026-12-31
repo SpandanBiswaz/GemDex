@@ -1,4 +1,4 @@
-use crate::config::KrawConfig;
+use crate::config::GemDexConfig;
 use crate::tools::{calculator, time_converter, translator};
 use eframe::egui;
 
@@ -47,7 +47,7 @@ impl DrawerPanel {
         1.0 - inv * inv * inv
     }
 
-    pub fn show(&mut self, ctx: &egui::Context, _config: &KrawConfig) {
+    pub fn show(&mut self, ctx: &egui::Context, _config: &GemDexConfig) {
         let dt = ctx.input(|i| i.unstable_dt).min(0.05);
         let speed = dt / 0.180; // ~180ms slide duration
         if self.open {

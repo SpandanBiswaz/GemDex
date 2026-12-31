@@ -1,4 +1,4 @@
-use crate::config::{DockEdge, KrawConfig};
+use crate::config::{DockEdge, GemDexConfig};
 use eframe::egui;
 
 /// Tiny always-on-top edge arrow handle.
@@ -20,7 +20,7 @@ impl EdgeHandle {
     }
 
     /// Renders the handle and returns `true` if clicked to toggle the drawer.
-    pub fn show(&mut self, ctx: &egui::Context, config: &mut KrawConfig) -> bool {
+    pub fn show(&mut self, ctx: &egui::Context, config: &mut GemDexConfig) -> bool {
         let mut clicked = false;
 
         let alpha = if self.hovered || self.dragging { 255 } else { 77 }; // ~30% idle
@@ -33,7 +33,7 @@ impl EdgeHandle {
             DockEdge::Bottom => "⌃",
         };
 
-        egui::Area::new(egui::Id::new("kraw_edge_handle"))
+        egui::Area::new(egui::Id::new("gemdex_edge_handle"))
             .fixed_pos(egui::pos2(332.0, 168.0)) // 40% down on 420px preview canvas
             .show(ctx, |ui| {
                 let (rect, response) =

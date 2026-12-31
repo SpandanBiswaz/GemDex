@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
 
-/// Screen edge where the Kraw handle is docked.
+/// Screen edge where the GemDex handle is docked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DockEdge {
     Left,
@@ -11,18 +11,18 @@ pub enum DockEdge {
     Bottom,
 }
 
-/// Persisted user configuration stored at `%APPDATA%/Kraw/config.json`.
+/// Persisted user configuration stored at `%APPDATA%/GemDex/config.json`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct KrawConfig {
+pub struct GemDexConfig {
     /// Active screen edge (default: `Right`).
     pub edge: DockEdge,
     /// Normalized offset along the docked edge in `[0.0, 1.0]` (default: `0.40`).
     pub offset: f32,
-    /// Whether Kraw starts automatically with Windows.
+    /// Whether GemDex starts automatically with Windows.
     pub auto_launch: bool,
 }
 
-impl Default for KrawConfig {
+impl Default for GemDexConfig {
     fn default() -> Self {
         Self {
             edge: DockEdge::Right,
@@ -32,10 +32,10 @@ impl Default for KrawConfig {
     }
 }
 
-impl KrawConfig {
+impl GemDexConfig {
     pub fn config_path() -> Option<PathBuf> {
         let base = std::env::var_os("APPDATA")?;
-        Some(PathBuf::from(base).join("Kraw").join("config.json"))
+        Some(PathBuf::from(base).join("GemDex").join("config.json"))
     }
 
     pub fn load() -> Self {

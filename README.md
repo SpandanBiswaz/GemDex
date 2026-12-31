@@ -1,4 +1,4 @@
-# Kraw
+# GemDex
 
 An open-source, ultra-lightweight **Windows edge utility drawer** written in pure Rust.  
 No Tauri, no WebView2, no Electron — just GPU-accelerated native UI targeting **< 35 MB idle RAM**.
@@ -11,21 +11,21 @@ No Tauri, no WebView2, no Electron — just GPU-accelerated native UI targeting 
   - **Translator:** Debounced HTTP translation via `ureq`.
   - **Calculator:** Instant offline math evaluation via `meval`.
   - **Time Converter:** Offline timezone conversion via `chrono` + `chrono-tz`.
-- **System Integration:** Tray icon menu (*Reset Position*, *Launch at Startup*, *Quit*), `HKCU` Windows auto-launch, and edge position persistence at `%APPDATA%/Kraw/config.json`.
+- **System Integration:** Tray icon menu (*Reset Position*, *Launch at Startup*, *Quit*), `HKCU` Windows auto-launch, and edge position persistence at `%APPDATA%/GemDex/config.json`.
 
 ## Architecture
 
 ```text
-kraw/
+gemdex/
 ├── Cargo.toml
 ├── LICENSE
 ├── README.md
 ├── AGENTS.md
 ├── site/
-│   └── index.html       # Single-page landing & direct download site (kraw.pages.dev)
+│   └── index.html       # Single-page landing & direct download site (https://gemdex.pages.dev)
 └── src/
     ├── main.rs          # Entry point, window flags, subsystem setup
-    ├── config.rs        # Edge position persistence (%APPDATA%/Kraw/config.json)
+    ├── config.rs        # Edge position persistence (%APPDATA%/GemDex/config.json)
     ├── ui/
     │   ├── mod.rs
     │   ├── handle.rs    # Draggable edge arrow handle
@@ -43,7 +43,7 @@ kraw/
 
 ## Build Instructions
 
-> **Note:** Release binary compilation is intentionally held until architecture and visual review are complete. When we build, the Windows app icon and system tray icon will use a cropped `.ico` version of [`assets/kraw-logo.jpg`](assets/kraw-logo.jpg).
+> **Note:** Release binary compilation is intentionally held until architecture and visual review are complete. When we build, the Windows app icon and system tray icon will use a cropped `.ico` version of [`assets/gemdex-logo.png`](assets/gemdex-logo.png).
 
 ```powershell
 # Debug check (Windows)
@@ -60,8 +60,12 @@ The release profile optimizes for minimal binary size and memory footprint (`opt
 The static single-page site lives in `site/index.html` and deploys to Cloudflare Pages:
 
 ```powershell
-npx wrangler pages deploy site --project-name=kraw
+npx wrangler pages deploy site --project-name=gemdex
 ```
+
+Live site: [https://gemdex.pages.dev](https://gemdex.pages.dev)  
+Repository: [https://github.com/SpandanBiswaz/GemDex](https://github.com/SpandanBiswaz/GemDex)  
+Direct Download: [https://github.com/SpandanBiswaz/GemDex/releases/latest/download/gemdex.exe](https://github.com/SpandanBiswaz/GemDex/releases/latest/download/gemdex.exe)
 
 ## License
 

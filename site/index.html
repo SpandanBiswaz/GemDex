@@ -3,7 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Kraw — Instant Edge Tools for Windows</title>
+  <title>GemDex — Instant Edge Tools for Windows</title>
+  <meta name="description" content="Instant edge tools for Windows. Pure Rust. Under 35 MB RAM. Open-source utility drawer with Translator, Calculator, and Time Converter." />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpolygon points='50,2 62,38 98,50 62,62 50,98 50,50' fill='%23FF1F1F'/%3E%3Cpolygon points='50,2 50,50 50,98 38,62 2,50 38,38' fill='%231F1F1F'/%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet" />
@@ -11,8 +13,9 @@
     :root {
       --bg: #141414;
       --bg-alt: #1A1A1A;
-      --surface: rgba(26, 26, 26, 0.78);
+      --surface: rgba(20, 20, 20, 0.86);
       --border: rgba(255, 255, 255, 0.08);
+      --border-strong: rgba(255, 255, 255, 0.14);
       --accent: #FF1F1F;
       --accent-light: #FF3D3D;
       --text: #F3F4F6;
@@ -25,264 +28,427 @@
       padding: 0;
     }
 
+    html {
+      scroll-behavior: smooth;
+    }
+
     body {
       min-height: 100vh;
       background-color: var(--bg);
       background-image:
-        radial-gradient(circle at 80% 35%, rgba(255, 31, 31, 0.14), transparent 45%),
-        radial-gradient(circle at 15% 80%, rgba(255, 61, 61, 0.07), transparent 40%);
+        linear-gradient(rgba(255, 255, 255, 0.025) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(255, 255, 255, 0.025) 1px, transparent 1px),
+        radial-gradient(ellipse 55% 45% at 78% 36%, rgba(255, 31, 31, 0.12), transparent 60%),
+        radial-gradient(ellipse 40% 40% at 15% 85%, rgba(255, 61, 61, 0.05), transparent 60%);
+      background-size: 48px 48px, 48px 48px, 100% 100%, 100% 100%;
       color: var(--text);
       font-family: "Space Grotesk", system-ui, -apple-system, sans-serif;
       display: flex;
       flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      padding: 2rem 1.25rem;
       overflow-x: hidden;
+      -webkit-font-smoothing: antialiased;
     }
 
-    main {
+    /* Navbar */
+    .navbar {
       width: 100%;
-      max-width: 960px;
-      display: grid;
-      grid-template-columns: 1.1fr 0.9fr;
+      border-bottom: 1px solid var(--border);
+      background: rgba(20, 20, 20, 0.85);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      position: sticky;
+      top: 0;
+      z-index: 20;
+    }
+
+    .nav-inner {
+      max-width: 1080px;
+      margin: 0 auto;
+      padding: 0.85rem 1.5rem;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+    }
+
+    .nav-brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.6rem;
+      text-decoration: none;
+      color: var(--text);
+      font-weight: 700;
+      font-size: 1.05rem;
+      letter-spacing: -0.02em;
+    }
+
+    .nav-mark {
+      width: 24px;
+      height: 24px;
+      display: block;
+      filter: drop-shadow(0 0 8px rgba(255, 31, 31, 0.25));
+    }
+
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 1.25rem;
+    }
+
+    .nav-link {
+      color: var(--muted);
+      text-decoration: none;
+      font-family: "JetBrains Mono", monospace;
+      font-size: 0.78rem;
+      transition: color 0.15s ease;
+    }
+
+    .nav-link:hover {
+      color: var(--text);
+    }
+
+    .nav-cta {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+      padding: 0.45rem 0.85rem;
+      background: var(--accent);
+      color: #FFFFFF;
+      text-decoration: none;
+      font-family: "JetBrains Mono", monospace;
+      font-size: 0.74rem;
+      font-weight: 600;
+      border-radius: 3px;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      transition: background 0.15s ease;
+    }
+
+    .nav-cta:hover {
+      background: var(--accent-light);
+      color: #141414;
+    }
+
+    /* Main Layout */
+    main {
+      flex: 1;
+      width: 100%;
+      max-width: 1080px;
+      margin: 0 auto;
+      padding: 3.5rem 1.5rem 2.5rem;
+      display: flex;
+      flex-direction: column;
       gap: 3rem;
+      justify-content: center;
+    }
+
+    .hero-grid {
+      display: grid;
+      grid-template-columns: 1.05fr 0.95fr;
+      gap: 3.25rem;
       align-items: center;
     }
 
-    @media (max-width: 780px) {
+    @media (max-width: 860px) {
       main {
-        grid-template-columns: 1fr;
-        text-align: center;
+        padding-top: 2.25rem;
       }
-      .actions, .stats {
+      .hero-grid {
+        grid-template-columns: 1fr;
+        gap: 2.5rem;
+      }
+      .hero-copy {
+        text-align: center;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+      }
+      .hero-actions {
         justify-content: center;
       }
     }
 
-    .badge {
+    .status-pill {
       display: inline-flex;
       align-items: center;
-      gap: 0.45rem;
+      gap: 0.5rem;
       font-family: "JetBrains Mono", monospace;
-      font-size: 0.75rem;
+      font-size: 0.72rem;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
       color: var(--accent-light);
       border: 1px solid rgba(255, 31, 31, 0.35);
-      background: rgba(255, 31, 31, 0.1);
+      background: rgba(255, 31, 31, 0.08);
       padding: 0.3rem 0.65rem;
-      border-radius: 999px;
-      margin-bottom: 1.25rem;
+      border-radius: 3px;
+      margin-bottom: 1.5rem;
     }
 
-    .badge-dot {
+    .status-dot {
       width: 6px;
       height: 6px;
-      border-radius: 50%;
       background: var(--accent-light);
+      border-radius: 1px;
       box-shadow: 0 0 8px var(--accent);
     }
 
-    .hero-logo {
-      width: min(260px, 75vw);
-      height: auto;
-      display: block;
-      border-radius: 10px;
-      border: 1px solid var(--border);
-      margin-bottom: 1rem;
-      box-shadow: 0 10px 32px rgba(0, 0, 0, 0.45);
+    .hero-brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 1.1rem;
+      margin-bottom: 1.15rem;
     }
 
-    @media (max-width: 780px) {
-      .hero-logo {
-        margin-left: auto;
-        margin-right: auto;
-      }
+    .hero-mark {
+      width: 68px;
+      height: 68px;
+      flex-shrink: 0;
+      filter: drop-shadow(0 0 22px rgba(255, 31, 31, 0.28));
     }
 
     h1 {
-      font-size: clamp(2.4rem, 5vw, 3.25rem);
+      font-size: clamp(2.8rem, 5.6vw, 4rem);
       font-weight: 700;
       letter-spacing: -0.04em;
-      line-height: 1;
-      margin-bottom: 0.75rem;
+      line-height: 0.96;
     }
 
     .tagline {
       font-size: 1.15rem;
       color: var(--muted);
-      line-height: 1.5;
-      max-width: 42ch;
+      line-height: 1.55;
+      max-width: 44ch;
       margin-bottom: 2rem;
     }
 
-    .actions {
+    .tagline strong {
+      color: var(--text);
+      font-weight: 500;
+    }
+
+    .hero-actions {
       display: flex;
       flex-wrap: wrap;
-      gap: 0.85rem;
-      margin-bottom: 2.25rem;
+      gap: 0.75rem;
     }
 
     .btn-primary {
       display: inline-flex;
       align-items: center;
-      gap: 0.5rem;
+      gap: 0.55rem;
       background: var(--accent);
-      color: #fff;
+      color: #FFFFFF;
       text-decoration: none;
       font-weight: 600;
-      font-size: 0.95rem;
-      padding: 0.8rem 1.4rem;
-      border-radius: 8px;
+      font-size: 0.94rem;
+      padding: 0.85rem 1.45rem;
+      border-radius: 3px;
       border: 1px solid rgba(255, 255, 255, 0.16);
-      box-shadow: 0 0 24px rgba(255, 31, 31, 0.35);
-      transition: background 0.18s ease, transform 0.15s ease;
+      box-shadow: 0 0 26px rgba(255, 31, 31, 0.3);
+      transition: background 0.16s ease, transform 0.14s ease, box-shadow 0.16s ease;
     }
 
     .btn-primary:hover {
       background: var(--accent-light);
       color: #141414;
       transform: translateY(-1px);
+      box-shadow: 0 0 32px rgba(255, 61, 61, 0.45);
     }
 
     .btn-secondary {
       display: inline-flex;
       align-items: center;
+      gap: 0.45rem;
       color: var(--text);
       text-decoration: none;
       font-weight: 500;
-      font-size: 0.95rem;
-      padding: 0.8rem 1.2rem;
-      border-radius: 8px;
-      border: 1px solid var(--border);
-      background: rgba(255, 255, 255, 0.03);
-      transition: border-color 0.18s ease, background 0.18s ease;
+      font-size: 0.94rem;
+      padding: 0.85rem 1.3rem;
+      border-radius: 3px;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-alt);
+      transition: border-color 0.16s ease, background 0.16s ease;
     }
 
     .btn-secondary:hover {
-      border-color: rgba(255, 61, 61, 0.45);
-      background: rgba(255, 255, 255, 0.06);
+      border-color: rgba(255, 61, 61, 0.5);
+      background: rgba(255, 255, 255, 0.04);
     }
 
-    .stats {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 0.75rem;
-      font-family: "JetBrains Mono", monospace;
-      font-size: 0.8rem;
-      color: var(--muted);
-    }
-
-    .stat {
-      padding: 0.45rem 0.75rem;
-      border: 1px solid var(--border);
-      border-radius: 6px;
-      background: rgba(255, 255, 255, 0.02);
-    }
-
-    .stat strong {
-      color: var(--text);
-      font-weight: 600;
-    }
-
-    /* Interactive desktop preview */
+    /* Interactive Desktop Edge Preview */
     .preview-stage {
       position: relative;
-      height: 360px;
-      border-radius: 14px;
-      border: 1px solid var(--border);
+      height: 390px;
+      border-radius: 4px;
+      border: 1px solid var(--border-strong);
       background:
-        linear-gradient(145deg, rgba(255, 255, 255, 0.03), rgba(255, 255, 255, 0.008)),
-        #1A1A1A;
+        radial-gradient(circle at 30% 25%, rgba(255, 255, 255, 0.03), transparent 50%),
+        linear-gradient(160deg, #1A1A1A 0%, #121212 100%);
       overflow: hidden;
-      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
     }
 
-    .preview-label {
+    .preview-topbar {
       position: absolute;
-      top: 14px;
-      left: 16px;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 30px;
+      padding: 0 12px;
+      background: rgba(20, 20, 20, 0.9);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
       font-family: "JetBrains Mono", monospace;
-      font-size: 0.7rem;
+      font-size: 0.68rem;
       color: var(--muted);
       letter-spacing: 0.04em;
       text-transform: uppercase;
+      z-index: 4;
     }
 
-    .preview-taskbar {
-      position: absolute;
-      bottom: 0;
-      left: 0;
-      right: 0;
-      height: 28px;
-      background: rgba(20, 20, 20, 0.88);
-      border-top: 1px solid var(--border);
+    .preview-dots {
       display: flex;
-      align-items: center;
-      justify-content: flex-end;
-      padding: 0 12px;
-      font-family: "JetBrains Mono", monospace;
-      font-size: 0.65rem;
-      color: var(--muted);
+      gap: 5px;
     }
 
-    /* Docked right-edge arrow handle at 40% down */
+    .preview-dots span {
+      width: 7px;
+      height: 7px;
+      border-radius: 1px;
+      background: rgba(255, 255, 255, 0.14);
+    }
+
+    .preview-dots span:first-child {
+      background: var(--accent);
+    }
+
+    .desktop-watermark {
+      position: absolute;
+      left: 22px;
+      top: 52%;
+      transform: translateY(-50%);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      pointer-events: none;
+      max-width: 170px;
+    }
+
+    .desktop-watermark span {
+      font-family: "JetBrains Mono", monospace;
+      font-size: 0.68rem;
+      color: rgba(156, 163, 175, 0.65);
+    }
+
+    .desktop-watermark strong {
+      font-size: 0.92rem;
+      color: rgba(243, 244, 246, 0.45);
+      font-weight: 500;
+    }
+
+    /* Razor-thin handle docked on Right edge at 40% down */
     .edge-handle {
       position: absolute;
       right: 0;
       top: 40%;
       transform: translateY(-50%);
       width: 22px;
-      height: 58px;
-      border: 1px solid rgba(255, 31, 31, 0.65);
+      height: 62px;
+      border: 1px solid rgba(255, 31, 31, 0.75);
       border-right: none;
-      border-radius: 8px 0 0 8px;
-      background: rgba(26, 26, 26, 0.88);
+      border-radius: 3px 0 0 3px;
+      background: rgba(20, 20, 20, 0.92);
       color: var(--accent-light);
       font-size: 1.15rem;
+      font-family: "JetBrains Mono", monospace;
       cursor: pointer;
       display: grid;
       place-items: center;
-      opacity: 0.45;
-      box-shadow: -4px 0 18px rgba(255, 31, 31, 0.25);
-      transition: opacity 0.18s ease, box-shadow 0.18s ease, right 0.18s cubic-bezier(0.22, 1, 0.36, 1);
-      z-index: 3;
+      opacity: 0.30;
+      box-shadow: -4px 0 14px rgba(255, 31, 31, 0.25);
+      transition:
+        opacity 0.18s ease,
+        box-shadow 0.18s ease,
+        right 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+      z-index: 5;
     }
 
     .edge-handle:hover,
+    .edge-handle:focus-visible,
     .preview-stage.open .edge-handle {
       opacity: 1;
-      box-shadow: -6px 0 24px rgba(255, 31, 31, 0.55);
+      box-shadow: -6px 0 22px rgba(255, 31, 31, 0.55);
+      outline: none;
     }
 
     .preview-stage.open .edge-handle {
-      right: 260px;
+      right: 274px;
     }
 
-    /* Acrylic slide-out drawer */
+    /* Frosted Dark-Charcoal Drawer */
     .drawer {
       position: absolute;
-      top: 24px;
+      top: 38px;
       right: 0;
-      bottom: 44px;
-      width: 260px;
+      bottom: 38px;
+      width: 274px;
       background: rgba(20, 20, 20, 0.84);
-      backdrop-filter: blur(18px);
-      -webkit-backdrop-filter: blur(18px);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
       border: 1px solid var(--border);
       border-right: none;
-      border-radius: 12px 0 0 12px;
+      border-radius: 4px 0 0 4px;
       padding: 14px;
       display: flex;
       flex-direction: column;
       gap: 12px;
       transform: translateX(102%);
       transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
-      z-index: 2;
-      box-shadow: -16px 0 40px rgba(0, 0, 0, 0.4);
+      z-index: 3;
+      box-shadow: -16px 0 42px rgba(0, 0, 0, 0.45);
     }
 
     .preview-stage.open .drawer {
       transform: translateX(0);
+    }
+
+    .drawer-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .drawer-brand {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .drawer-mark {
+      width: 20px;
+      height: 20px;
+      display: block;
+    }
+
+    .drawer-title {
+      font-family: "Space Grotesk", sans-serif;
+      font-size: 0.88rem;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      color: var(--text);
+    }
+
+    .drawer-badge {
+      font-family: "JetBrains Mono", monospace;
+      font-size: 0.62rem;
+      color: var(--muted);
+      border: 1px solid var(--border);
+      padding: 2px 5px;
+      border-radius: 2px;
+      text-transform: uppercase;
     }
 
     .tabs {
@@ -291,49 +457,30 @@
       gap: 4px;
       background: rgba(255, 255, 255, 0.03);
       padding: 3px;
-      border-radius: 7px;
+      border-radius: 3px;
       border: 1px solid var(--border);
     }
 
     .tab {
       background: transparent;
-      border: none;
+      border: 1px solid transparent;
       color: var(--muted);
       font-family: "Space Grotesk", sans-serif;
-      font-size: 0.75rem;
+      font-size: 0.74rem;
       font-weight: 500;
       padding: 6px 4px;
-      border-radius: 5px;
+      border-radius: 2px;
       cursor: pointer;
-      transition: background 0.15s ease, color 0.15s ease;
+      transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
     }
 
-    .drawer-brand {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      padding-bottom: 4px;
-      border-bottom: 1px solid var(--border);
-    }
-
-    .drawer-brand img {
-      width: 24px;
-      height: 24px;
-      border-radius: 5px;
-      border: 1px solid var(--border);
-      object-fit: cover;
-    }
-
-    .drawer-brand span {
-      font-family: "JetBrains Mono", monospace;
-      font-size: 0.75rem;
-      font-weight: 600;
-      letter-spacing: 0.08em;
+    .tab:hover {
       color: var(--text);
     }
 
     .tab.active {
-      background: rgba(255, 31, 31, 0.22);
+      background: rgba(255, 31, 31, 0.18);
+      border-color: rgba(255, 31, 31, 0.45);
       color: var(--accent-light);
     }
 
@@ -341,23 +488,52 @@
       display: none;
       flex-direction: column;
       gap: 8px;
-      font-size: 0.8rem;
+      flex: 1;
     }
 
     .tool-pane.active {
       display: flex;
     }
 
+    .field-label {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-family: "JetBrains Mono", monospace;
+      font-size: 0.66rem;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+
+    .lang-select {
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid var(--border);
+      color: var(--text);
+      font-family: "JetBrains Mono", monospace;
+      font-size: 0.66rem;
+      padding: 2px 6px;
+      border-radius: 2px;
+      outline: none;
+      cursor: pointer;
+    }
+
+    .lang-select option {
+      background: #1A1A1A;
+      color: var(--text);
+    }
+
     .mock-input {
       width: 100%;
       background: rgba(255, 255, 255, 0.04);
       border: 1px solid var(--border);
-      border-radius: 6px;
-      padding: 8px 10px;
+      border-radius: 3px;
+      padding: 9px 10px;
       color: var(--text);
       font-family: "JetBrains Mono", monospace;
-      font-size: 0.78rem;
+      font-size: 0.8rem;
       outline: none;
+      transition: border-color 0.14s ease;
     }
 
     .mock-input:focus {
@@ -366,157 +542,453 @@
 
     .mock-output {
       font-family: "JetBrains Mono", monospace;
-      font-size: 0.78rem;
+      font-size: 0.8rem;
       color: var(--accent-light);
-      background: rgba(255, 31, 31, 0.08);
-      border: 1px solid rgba(255, 31, 31, 0.25);
-      border-radius: 6px;
+      background: rgba(255, 31, 31, 0.07);
+      border: 1px solid rgba(255, 31, 31, 0.28);
+      border-radius: 3px;
       padding: 10px;
-      min-height: 52px;
+      min-height: 60px;
+      line-height: 1.5;
       word-break: break-word;
     }
 
-    .hint {
-      position: absolute;
-      left: 16px;
-      bottom: 42px;
+    .time-grid {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .time-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 10px;
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid var(--border);
+      border-radius: 3px;
+      font-family: "JetBrains Mono", monospace;
+    }
+
+    .time-row.highlight {
+      border-color: rgba(255, 31, 31, 0.35);
+      background: rgba(255, 31, 31, 0.06);
+    }
+
+    .time-zone {
       font-size: 0.72rem;
       color: var(--muted);
     }
 
-    footer {
-      margin-top: 3rem;
+    .time-val {
+      font-size: 0.86rem;
+      font-weight: 600;
+      color: var(--text);
+    }
+
+    .time-row.highlight .time-val {
+      color: var(--accent-light);
+    }
+
+    .drawer-footer {
+      margin-top: auto;
+      padding-top: 8px;
+      border-top: 1px solid var(--border);
       font-family: "JetBrains Mono", monospace;
-      font-size: 0.75rem;
+      font-size: 0.64rem;
       color: var(--muted);
+      display: flex;
+      justify-content: space-between;
+    }
+
+    .preview-taskbar {
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      height: 30px;
+      background: rgba(16, 16, 16, 0.94);
+      border-top: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 12px;
+      font-family: "JetBrains Mono", monospace;
+      font-size: 0.66rem;
+      color: var(--muted);
+      z-index: 4;
+    }
+
+    /* Compact 3-Stat Strip */
+    .stat-strip {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      background: var(--bg-alt);
+      overflow: hidden;
+    }
+
+    @media (max-width: 640px) {
+      .stat-strip {
+        grid-template-columns: 1fr;
+      }
+      .stat-cell + .stat-cell {
+        border-left: none !important;
+        border-top: 1px solid var(--border);
+      }
+    }
+
+    .stat-cell {
+      padding: 1.1rem 1.35rem;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.65rem;
+      font-family: "JetBrains Mono", monospace;
+      font-size: 0.82rem;
+      color: var(--muted);
+    }
+
+    .stat-cell + .stat-cell {
+      border-left: 1px solid var(--border);
+    }
+
+    .stat-cell strong {
+      color: var(--text);
+      font-weight: 600;
+    }
+
+    .stat-accent {
+      width: 6px;
+      height: 6px;
+      background: var(--accent);
+      border-radius: 1px;
+      flex-shrink: 0;
+    }
+
+    /* Footer */
+    footer {
+      border-top: 1px solid var(--border);
+      padding: 1.25rem 1.5rem;
       text-align: center;
+      font-family: "JetBrains Mono", monospace;
+      font-size: 0.72rem;
+      color: var(--muted);
+    }
+
+    footer a {
+      color: var(--text);
+      text-decoration: none;
+    }
+
+    footer a:hover {
+      color: var(--accent-light);
     }
   </style>
 </head>
 <body>
+  <!-- Reusable inline SVG symbol: GemDex split-diamond faceted mark -->
+  <svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+    <symbol id="gemdex-mark" viewBox="0 0 200 200">
+      <!-- Left half: Matte charcoal planar facets -->
+      <polygon points="100,4 78,78 100,100" fill="#2A2A2E" />
+      <polygon points="100,4 78,78 74,74" fill="#1C1C1F" />
+      <polygon points="100,4 74,74 100,100" fill="#1F1F22" opacity="0.55" />
+      <polygon points="4,100 78,78 100,100" fill="#1D1D20" />
+      <polygon points="4,100 78,78 74,74" fill="#2B2B30" />
+      <polygon points="4,100 78,122 100,100" fill="#141416" />
+      <polygon points="4,100 74,126 78,122" fill="#222226" />
+      <polygon points="100,196 78,122 100,100" fill="#17171A" />
+      <polygon points="100,196 74,126 78,122" fill="#252529" />
+      <!-- Left inner bevel highlight -->
+      <polyline points="100,46 82,82 46,100 82,118 100,154" fill="none" stroke="#52525B" stroke-width="2" stroke-linejoin="miter" opacity="0.7" />
+      <line x1="100" y1="100" x2="46" y2="100" stroke="#6B7280" stroke-width="1.5" opacity="0.6" />
+
+      <!-- Right half: Razor red planar facets -->
+      <polygon points="100,4 122,78 100,100" fill="#FF2B2B" />
+      <polygon points="100,4 126,74 122,78" fill="#FF4747" />
+      <polygon points="196,100 122,78 100,100" fill="#FF1F1F" />
+      <polygon points="196,100 126,74 122,78" fill="#FF4D4D" />
+      <polygon points="196,100 122,122 100,100" fill="#C81010" />
+      <polygon points="196,100 126,126 122,122" fill="#E61919" />
+      <polygon points="100,196 122,122 100,100" fill="#D41414" />
+      <polygon points="100,196 126,126 122,122" fill="#FF2626" />
+      <!-- Right inner bevel highlight -->
+      <polyline points="100,46 118,82 154,100 118,118 100,154" fill="none" stroke="#FF8585" stroke-width="2" stroke-linejoin="miter" opacity="0.75" />
+      <line x1="100" y1="100" x2="154" y2="100" stroke="#FF9999" stroke-width="1.5" opacity="0.65" />
+
+      <!-- Center vertical split spine -->
+      <line x1="100" y1="4" x2="100" y2="196" stroke="#FFFFFF" stroke-width="1.4" opacity="0.55" />
+    </symbol>
+  </svg>
+
+  <header class="navbar">
+    <div class="nav-inner">
+      <a class="nav-brand" href="#">
+        <svg class="nav-mark" viewBox="0 0 200 200" aria-hidden="true">
+          <use href="#gemdex-mark" />
+        </svg>
+        <span>GemDex</span>
+      </a>
+      <nav class="nav-links" aria-label="Primary navigation">
+        <a class="nav-link" href="#preview">Preview</a>
+        <a class="nav-link" href="https://github.com/SpandanBiswaz/GemDex" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a class="nav-cta" href="https://github.com/SpandanBiswaz/GemDex/releases/latest/download/gemdex.exe">Download .exe</a>
+      </nav>
+    </div>
+  </header>
+
   <main>
-    <section>
-      <div class="badge">
-        <span class="badge-dot"></span>
-        <span>v0.1.0 scaffold · pure Rust</span>
-      </div>
-      <img class="hero-logo" src="assets/kraw-logo.jpg" alt="KRAW Logo" />
-      <h1>Kraw</h1>
-      <p class="tagline">Instant edge tools for Windows. Under 35 MB RAM.</p>
+    <section class="hero-grid">
+      <div class="hero-copy">
+        <div class="status-pill">
+          <span class="status-dot"></span>
+          <span>Windows Utility · Pure Rust</span>
+        </div>
 
-      <div class="actions">
-        <a
-          class="btn-primary"
-          href="https://github.com/SpandanBiswaz/Kraw/releases/latest/download/kraw.exe"
-        >
-          Direct Download (.exe)
-        </a>
-        <a
-          class="btn-secondary"
-          href="https://github.com/SpandanBiswaz/Kraw"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          GitHub Repo
-        </a>
+        <div class="hero-brand">
+          <svg class="hero-mark" viewBox="0 0 200 200" role="img" aria-label="GemDex split-diamond mark">
+            <use href="#gemdex-mark" />
+          </svg>
+          <h1>GemDex</h1>
+        </div>
+
+        <p class="tagline">
+          Instant edge tools for Windows. <strong>Pure Rust.</strong> Under 35 MB RAM.
+        </p>
+
+        <div class="hero-actions">
+          <a
+            class="btn-primary"
+            href="https://github.com/SpandanBiswaz/GemDex/releases/latest/download/gemdex.exe"
+          >
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M8 2v8m0 0L4.5 6.5M8 10l3.5-3.5M2.5 13h11" stroke="currentColor" stroke-width="1.8" stroke-linecap="square" />
+            </svg>
+            Download gemdex.exe
+          </a>
+          <a
+            class="btn-secondary"
+            href="https://github.com/SpandanBiswaz/GemDex"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            View on GitHub
+          </a>
+        </div>
       </div>
 
-      <div class="stats">
-        <div class="stat"><strong>&lt; 35 MB</strong> RAM</div>
-        <div class="stat"><strong>Pure Rust</strong></div>
-        <div class="stat"><strong>MIT</strong> Open Source</div>
-      </div>
+      <section class="preview-stage open" id="preview" aria-label="Interactive GemDex edge drawer preview">
+        <div class="preview-topbar">
+          <div class="preview-dots" aria-hidden="true">
+            <span></span><span></span><span></span>
+          </div>
+          <span>Right Edge · 40% Offset</span>
+        </div>
+
+        <div class="desktop-watermark">
+          <strong>Click edge handle</strong>
+          <span>~180 ms ease-out cubic slide</span>
+        </div>
+
+        <button
+          class="edge-handle"
+          id="handleBtn"
+          type="button"
+          title="Toggle GemDex drawer"
+          aria-label="Toggle GemDex drawer"
+          aria-expanded="true"
+        >›</button>
+
+        <aside class="drawer" aria-label="GemDex drawer preview">
+          <div class="drawer-header">
+            <div class="drawer-brand">
+              <svg class="drawer-mark" viewBox="0 0 200 200" aria-hidden="true">
+                <use href="#gemdex-mark" />
+              </svg>
+              <span class="drawer-title">GemDex</span>
+            </div>
+            <span class="drawer-badge">Acrylic</span>
+          </div>
+
+          <div class="tabs" role="tablist" aria-label="GemDex tools">
+            <button class="tab active" type="button" role="tab" aria-selected="true" data-tab="translate">Translate</button>
+            <button class="tab" type="button" role="tab" aria-selected="false" data-tab="calc">Calculator</button>
+            <button class="tab" type="button" role="tab" aria-selected="false" data-tab="time">Time</button>
+          </div>
+
+          <div class="tool-pane active" id="pane-translate" role="tabpanel">
+            <div class="field-label">
+              <span>Preview UI</span>
+              <select class="lang-select" id="langSelect" aria-label="Target language">
+                <option value="es">EN → ES</option>
+                <option value="fr">EN → FR</option>
+                <option value="ja">EN → JA</option>
+                <option value="de">EN → DE</option>
+              </select>
+            </div>
+            <input
+              class="mock-input"
+              id="translateInput"
+              type="text"
+              value="Hello, world!"
+              aria-label="Source text"
+              readonly
+            />
+            <div class="mock-output" id="translateOut">¡Hola, mundo!</div>
+          </div>
+
+          <div class="tool-pane" id="pane-calc" role="tabpanel">
+            <div class="field-label">
+              <span>Expression</span>
+              <span>Offline</span>
+            </div>
+            <input
+              class="mock-input"
+              id="calcInput"
+              type="text"
+              value="(128 * 4) + 32"
+              aria-label="Math expression"
+              spellcheck="false"
+            />
+            <div class="mock-output" id="calcOut">= 544</div>
+          </div>
+
+          <div class="tool-pane" id="pane-time" role="tabpanel">
+            <div class="field-label">
+              <span>Live Conversion</span>
+              <span id="liveTick">NOW</span>
+            </div>
+            <div class="time-grid">
+              <div class="time-row">
+                <span class="time-zone">UTC</span>
+                <span class="time-val" id="timeUtc">--:--:--</span>
+              </div>
+              <div class="time-row highlight">
+                <span class="time-zone">IST (UTC+5:30)</span>
+                <span class="time-val" id="timeIst">--:--:--</span>
+              </div>
+              <div class="time-row">
+                <span class="time-zone">EST (America/NY)</span>
+                <span class="time-val" id="timeEst">--:--:--</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="drawer-footer">
+            <span>WS_EX_TOOLWINDOW</span>
+            <span>&lt; 35 MB</span>
+          </div>
+        </aside>
+
+        <div class="preview-taskbar">
+          <span>Desktop Viewport Preview</span>
+          <span id="taskbarClock">--:--</span>
+        </div>
+      </section>
     </section>
 
-    <section class="preview-stage open" id="stage" aria-label="Interactive Kraw edge drawer preview">
-      <div class="preview-label">Right edge · 40% offset</div>
-      <div class="hint">Click the edge arrow to toggle</div>
-
-      <button class="edge-handle" id="handleBtn" type="button" title="Toggle Kraw drawer" aria-label="Toggle drawer">
-        ‹
-      </button>
-
-      <aside class="drawer">
-        <div class="drawer-brand">
-          <img src="assets/kraw-logo.jpg" alt="Kraw mark" />
-          <span>KRAW</span>
-        </div>
-        <div class="tabs" role="tablist">
-          <button class="tab active" type="button" data-tab="translate">Translate</button>
-          <button class="tab" type="button" data-tab="calc">Calc</button>
-          <button class="tab" type="button" data-tab="time">Time</button>
-        </div>
-
-        <div class="tool-pane active" id="pane-translate">
-          <input class="mock-input" type="text" value="Hello, world!" aria-label="Sample text" readonly />
-          <div class="mock-output">[en → es] ¡Hola, mundo!</div>
-        </div>
-
-        <div class="tool-pane" id="pane-calc">
-          <input class="mock-input" id="calcInput" type="text" value="128 * 4" aria-label="Math expression" />
-          <div class="mock-output" id="calcOut">= 512</div>
-        </div>
-
-        <div class="tool-pane" id="pane-time">
-          <div class="mock-input">UTC → IST</div>
-          <div class="mock-output" id="timeOut">Loading local time…</div>
-        </div>
-      </aside>
-
-      <div class="preview-taskbar">Windows Desktop Preview</div>
+    <section class="stat-strip" aria-label="Key specifications">
+      <div class="stat-cell">
+        <span class="stat-accent"></span>
+        <span><strong>&lt; 35 MB</strong> RAM</span>
+      </div>
+      <div class="stat-cell">
+        <span class="stat-accent"></span>
+        <span><strong>Pure Rust</strong> (Zero WebView)</span>
+      </div>
+      <div class="stat-cell">
+        <span class="stat-accent"></span>
+        <span><strong>MIT</strong> Open Source</span>
+      </div>
     </section>
   </main>
 
   <footer>
-    MIT License · Copyright © 2026 Spandan Biswas · kraw.pages.dev
+    MIT License · © 2026 Spandan Biswas ·
+    <a href="https://gemdex.pages.dev">gemdex.pages.dev</a>
   </footer>
 
   <script>
-    const stage = document.getElementById("stage");
+    const stage = document.getElementById("preview");
     const handleBtn = document.getElementById("handleBtn");
 
     handleBtn.addEventListener("click", () => {
       const isOpen = stage.classList.toggle("open");
       handleBtn.textContent = isOpen ? "›" : "‹";
+      handleBtn.setAttribute("aria-expanded", String(isOpen));
     });
 
+    // Tab switching
     document.querySelectorAll(".tab").forEach((tab) => {
       tab.addEventListener("click", () => {
-        document.querySelectorAll(".tab").forEach((t) => t.classList.remove("active"));
+        document.querySelectorAll(".tab").forEach((t) => {
+          t.classList.remove("active");
+          t.setAttribute("aria-selected", "false");
+        });
         document.querySelectorAll(".tool-pane").forEach((p) => p.classList.remove("active"));
         tab.classList.add("active");
+        tab.setAttribute("aria-selected", "true");
         document.getElementById("pane-" + tab.dataset.tab).classList.add("active");
       });
     });
 
+    // Translator preview UI
+    const langSamples = {
+      es: "¡Hola, mundo!",
+      fr: "Bonjour le monde !",
+      ja: "こんにちは、世界！",
+      de: "Hallo, Welt!",
+    };
+    const langSelect = document.getElementById("langSelect");
+    const translateOut = document.getElementById("translateOut");
+    langSelect.addEventListener("change", () => {
+      translateOut.textContent = langSamples[langSelect.value] || "—";
+    });
+
+    // Live JS calculator evaluation
     const calcInput = document.getElementById("calcInput");
     const calcOut = document.getElementById("calcOut");
-    calcInput.addEventListener("input", () => {
+    function evaluateCalc() {
       const expr = calcInput.value.trim();
-      if (!/^[0-9+\-*/().\s]+$/.test(expr)) {
+      if (!expr || !/^[0-9+\-*/().%\s^]+$/.test(expr)) {
         calcOut.textContent = "= —";
         return;
       }
       try {
-        const result = Function("\"use strict\"; return (" + expr + ")")();
-        calcOut.textContent = Number.isFinite(result) ? "= " + result : "= —";
+        const sanitized = expr.replace(/\^/g, "**");
+        const result = Function('"use strict"; return (' + sanitized + ')')();
+        calcOut.textContent = typeof result === "number" && Number.isFinite(result)
+          ? "= " + Number(result.toPrecision(10))
+          : "= —";
       } catch {
         calcOut.textContent = "= —";
       }
-    });
+    }
+    calcInput.addEventListener("input", evaluateCalc);
+    evaluateCalc();
 
-    function updateTime() {
-      const now = new Date();
-      const utc = now.toISOString().slice(11, 16) + " UTC";
-      const ist = new Intl.DateTimeFormat("en-IN", {
-        timeZone: "Asia/Kolkata",
+    // Live UTC / IST / EST conversion
+    function fmtTime(date, tz) {
+      return new Intl.DateTimeFormat("en-GB", {
+        timeZone: tz,
         hour: "2-digit",
         minute: "2-digit",
+        second: "2-digit",
         hour12: false,
-      }).format(now) + " IST";
-      document.getElementById("timeOut").textContent = utc + "  |  " + ist;
+      }).format(date);
     }
-    updateTime();
+
+    function updateClocks() {
+      const now = new Date();
+      document.getElementById("timeUtc").textContent = fmtTime(now, "UTC");
+      document.getElementById("timeIst").textContent = fmtTime(now, "Asia/Kolkata");
+      document.getElementById("timeEst").textContent = fmtTime(now, "America/New_York");
+      document.getElementById("taskbarClock").textContent = fmtTime(now, "Asia/Kolkata").slice(0, 5) + " IST";
+    }
+    updateClocks();
+    setInterval(updateClocks, 1000);
   </script>
 </body>
 </html>
